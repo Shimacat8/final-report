@@ -1,6 +1,6 @@
 # 2D 橫向跑酷遊戲：開發計畫
 
-狀態：規劃中，尚未開始實作
+狀態：M0 完成，準備開始 M1
 
 ## 1. 目標與範圍
 
@@ -26,7 +26,7 @@
 | 項目 | 選擇 | 理由 |
 |---|---|---|
 | 語言 | C11 | 主體全部用 C |
-| 函式庫 | raylib 5.x | 本身就是 C 函式庫，視窗、繪圖、音效、輸入都包含在內，zlib 授權 |
+| 函式庫 | raylib 6.x | 本身就是 C 函式庫，視窗、繪圖、音效、輸入都包含在內，zlib 授權 |
 | 編譯器 | MSYS2 UCRT64 的 gcc | 兩人使用相同環境，避免編譯結果不同 |
 | 建置 | Makefile + mingw32-make | 專案規模不需要 CMake |
 
@@ -67,7 +67,7 @@ final-report/
 ├── PLAN.md
 ├── README.md            編譯方式、操作說明
 ├── Makefile
-├── .gitignore           忽略 build/
+├── .gitignore           忽略編譯產物與存檔
 ├── src/
 │   ├── main.c           主迴圈、輸入
 │   ├── game.h / game.c  遊戲邏輯
@@ -84,6 +84,8 @@ final-report/
     └── CREDITS.md       素材來源與授權
 ```
 
+編譯後 `game.exe` 和 `glfw3.dll` 會放在專案根目錄，與 `assets/` 同一層，和交付給玩家的結構相同。
+
 ## 4. 模組介面（草案）
 
 ```c
@@ -96,7 +98,7 @@ typedef struct {
     bool duck_held;
     bool pause_pressed;
     bool shop_pressed;   /* 進出商店 */
-    bool menu_up, menu_down, confirm_pressed;
+    bool menu_up_pressed, menu_down_pressed, confirm_pressed;
 } GameInput;
 
 enum {                   /* 事件用位元旗標，可同時發生多個 */
@@ -320,7 +322,7 @@ M1 最重要：方塊版如果不好玩，換上圖片也不會變好玩。
 | PowerShell 裡不一定有 `mkdir -p`、`rm` 等指令 | M0 時直接在 PowerShell 測試建置 |
 | 從其他資料夾啟動時找不到素材 | 以執行檔所在位置尋找 `assets/` |
 | raylib 預設字型沒有中文 | UI 先用英文與數字；要中文就另外載入字型 |
-| 換電腦後缺少 DLL | M0 就確認能否靜態連結，不要等到交付才處理 |
+| 換電腦後缺少 DLL | raylib 與 gcc 的函式庫已靜態連結；MSYS2 的 raylib 必須搭配 `glfw3.dll`，Makefile 會自動複製，打包時要一起附上 |
 
 **環境安裝**（兩人都要做）
 
@@ -343,11 +345,11 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w6
 
 **M0 環境**（先完成這一段，再同時進行其他項目）
 
-- [ ] 兩台電腦都裝好 raylib，確認能編譯
-- [ ] Makefile：`run`、`test`、`clean`，自動抓取 `src/*.c`
-- [ ] `.gitignore`、目錄結構
-- [ ] 所有 `.h` 檔與空的函式，能編譯並開出視窗
-- [ ] 確認靜態連結可行
+- [ ] 兩台電腦都裝好 raylib，確認能編譯（已完成 1 台）
+- [x] Makefile：`run`、`test`、`clean`，自動抓取 `src/*.c`
+- [x] `.gitignore`、目錄結構
+- [x] 所有 `.h` 檔與空的函式，能編譯並開出視窗
+- [x] 確認不需安裝 MSYS2 也能執行（需附 `glfw3.dll`）
 
 **M1 邏輯**
 
