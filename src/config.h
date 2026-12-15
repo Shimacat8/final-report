@@ -22,6 +22,8 @@
 #define PLAYER_DUCK_H   28.0f
 #define GRAVITY         2800.0f
 #define JUMP_SPEED      900.0f
+#define FAST_FALL_SPEED 1000.0f /* 空中按住蹲下時的最低下墜速度 */
+#define HITBOX_INSET    4.0f    /* 碰撞框每邊比外觀內縮多少 */
 
 /* 速度與分數 */
 #define SPEED_START         360.0f
@@ -29,7 +31,7 @@
 #define SPEED_MAX           900.0f
 #define PX_PER_METER        40.0f
 #define MILESTONE_METERS    100
-#define RESTART_DELAY       0.5f    /* 結束後多久才接受重玩 */
+#define RESTART_DELAY       0.3f    /* 結束後多久才接受按鍵，提示文字也在此時出現 */
 
 /* 障礙 */
 #define MAX_OBSTACLES           16
@@ -41,6 +43,12 @@
 #define FLYING_H                32.0f
 #define LARGE_TRIPLE_MIN_SPEED  500.0f  /* 超過此速度才會有大型 3 個一組 */
 #define FLYING_MIN_METERS       300
+#define FLYING_CHANCE           0.3f
+/* 飛行障礙底部離地高度 */
+#define FLYING_LOW              10.0f   /* 要跳 */
+#define FLYING_MID              36.0f   /* 可蹲可跳 */
+#define FLYING_HIGH             60.0f   /* 不用動 */
+#define FIRST_SPAWN_DISTANCE    200.0f  /* 開局多留的空地 */
 #define GAP_SECONDS             0.9f    /* 最小間距 = 速度 × 此秒數 */
 #define GAP_RANDOM_MAX          1.6f    /* 實際間距最多為最小值的幾倍 */
 
@@ -49,6 +57,9 @@
 #define COIN_GROUP_CHANCE   0.4f
 #define COIN_GROUP_MIN      3
 #define COIN_GROUP_MAX      5
+#define COIN_ARC_CHANCE     0.5f    /* 排成跳躍弧線的機率，其餘排在地面 */
+#define COIN_RADIUS         10.0f
+#define COIN_SPACING        36.0f
 
 /* 道具與價格 */
 #define MAGNET_RADIUS       150.0f
