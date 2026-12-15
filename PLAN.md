@@ -1,6 +1,6 @@
 # 2D 橫向跑酷遊戲：開發計畫
 
-狀態：M0 完成，準備開始 M1
+狀態：M0 完成，M1 完成（待試玩）
 
 ## 1. 目標與範圍
 
@@ -15,7 +15,8 @@
 - 速度遞增，以距離計分
 - 金幣隨機出現在路上，重玩時累積
 - 商店：用金幣解鎖 2 種道具、2 個額外角色
-- 標題、商店、遊戲中、暫停、結束五個畫面，可立即重玩
+- 主畫面選單：開始遊戲、選擇角色、商店、結束遊戲
+- 遊戲中、暫停、結束畫面，可立即重玩
 - 音效（跳躍、金幣、購買、里程碑、碰撞）與背景音樂，可靜音
 
 **不做存檔**：最高分、金幣、解鎖項目在重玩時保留，關閉遊戲就歸零。
@@ -90,14 +91,14 @@ final-report/
 
 ```c
 /* game.h */
-typedef enum { PHASE_TITLE, PHASE_SHOP, PHASE_PLAYING, PHASE_PAUSED, PHASE_GAME_OVER } GamePhase;
+typedef enum { PHASE_MENU, PHASE_CHARACTER, PHASE_SHOP, PHASE_PLAYING, PHASE_PAUSED, PHASE_GAME_OVER } GamePhase;
 
 typedef struct {
     bool jump_pressed;   /* 這一刻剛按下 */
     bool jump_held;      /* 持續按著，用來控制跳躍高度 */
     bool duck_held;
     bool pause_pressed;
-    bool shop_pressed;   /* 進出商店 */
+    bool back_pressed;   /* 返回上一層；遊戲中為暫停 */
     bool menu_up_pressed, menu_down_pressed, confirm_pressed;
 } GameInput;
 
@@ -133,7 +134,8 @@ typedef struct {
     int       score, run_coins;          /* 本局距離、本局金幣 */
     bool      shield_ready;
     float     invincible_time;
-    int       shop_cursor;
+    int       menu_cursor, shop_cursor;
+    bool      quit_requested;            /* 選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;                       /* 自帶亂數狀態，測試可重現 */
     unsigned  events;
 } GameState;
@@ -141,6 +143,7 @@ typedef struct {
 void     game_init(GameState *g, uint32_t seed);
 void     game_update(GameState *g, const GameInput *in, float dt);
 unsigned game_take_events(GameState *g);      /* 取出事件並清空 */
+Box      game_player_box(const GameState *g); /* 玩家目前的外觀範圍，給 render 用 */
 
 /* shop.h，由 game_update 在商店畫面時呼叫 */
 void shop_update(GameState *g, const GameInput *in);
@@ -164,7 +167,7 @@ void render_shutdown(void);
 邏輯固定每秒更新 60 次，和畫面更新率分開，遊戲速度才不會因電腦快慢而改變。
 
 ```c
-while (!WindowShouldClose()) {
+while (!WindowShouldClose() && !game.quit_requested) {
     read_input(&input);                  /* pressed 類用累加，不覆蓋 */
     acc += fminf(GetFrameTime(), 0.25f); /* 避免卡頓後一次補太多步 */
     while (acc >= TICK) {
@@ -203,19 +206,23 @@ while (!WindowShouldClose()) {
 | 大型地面障礙 | 36×70，1 到 2 個一組 | 速度超過 500 後可出現 3 個一組 |
 | 飛行障礙 | 46×32，300 公尺後出現 | 低：要跳；中：可蹲可跳；高：不用動 |
 
-**操作**：空白鍵或 ↑ 跳躍（兼開始、重玩），↓ 蹲下（空中為快速下墜），P 暫停，M 靜音，F11 全螢幕，ESC 離開。標題或結束畫面按 S 進商店；商店內 ↑↓ 選擇，Enter 購買或選用，S 返回。
+**操作**：空白鍵或 ↑ 跳躍，↓ 蹲下（空中為快速下墜），P 或 ESC 暫停，M 靜音，F11 全螢幕。選單用 ↑↓ 選擇，Enter 或空白鍵確認，ESC 返回上一層。要離開遊戲，在主畫面選「結束遊戲」或直接關閉視窗。
 
 **狀態切換**
 
 ```
-標題 ──跳躍──▶ 遊戲中 ──碰撞──▶ 結束 ──跳躍(0.5 秒後才接受)──▶ 遊戲中
-                │  ▲
-                └P─┘ 暫停
+主畫面 ──開始遊戲──▶ 遊戲中 ──碰撞──▶ 結束 ──空白鍵(0.3 秒後才接受)──▶ 遊戲中
+                      │  ▲               └──ESC──▶ 主畫面
+                  P/ESC  P/Enter
+                      ▼  │
+                      暫停 ──ESC──▶ 主畫面
 
-標題、結束 ◀──S──▶ 商店
+主畫面 ──選擇角色──▶ 角色畫面 ──ESC──▶ 主畫面
+主畫面 ──商店──────▶ 商店     ──ESC──▶ 主畫面
+主畫面 ──結束遊戲──▶ 關閉視窗
 ```
 
-結束後的 0.5 秒延遲，是為了避免玩家死亡瞬間還在按跳躍而直接重開。
+結束後的 0.3 秒延遲，是為了避免玩家死亡瞬間還在按跳躍而直接重開。按鍵提示等延遲結束才顯示。
 
 **障礙一定要躲得過**
 
@@ -344,15 +351,15 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w6
 
 **M1 邏輯**
 
-- [ ] 主迴圈與輸入
-- [ ] 跳躍、蹲下、快速下墜
-- [ ] 地面障礙與飛行障礙生成，間距與寬度限制
-- [ ] 碰撞判定
-- [ ] 速度遞增、距離計分、里程碑
-- [ ] 金幣生成與撿取
-- [ ] 標題、遊戲中、暫停、結束的切換與重玩
-- [ ] 方塊版畫面
-- [ ] 邏輯測試
+- [x] 主迴圈與輸入
+- [x] 跳躍、蹲下、快速下墜
+- [x] 地面障礙與飛行障礙生成，間距與寬度限制
+- [x] 碰撞判定
+- [x] 速度遞增、距離計分、里程碑
+- [x] 金幣生成與撿取
+- [x] 主畫面選單、遊戲中、暫停、結束的切換與重玩
+- [x] 方塊版畫面
+- [x] 邏輯測試
 
 **M2 商店**
 

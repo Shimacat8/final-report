@@ -8,19 +8,23 @@
 #include "config.h"
 
 typedef enum {
-    PHASE_TITLE,
+    PHASE_MENU,         /* 主畫面 */
+    PHASE_CHARACTER,    /* 選擇角色 */
     PHASE_SHOP,
     PHASE_PLAYING,
     PHASE_PAUSED,
     PHASE_GAME_OVER
 } GamePhase;
 
+/* 主畫面選項，依顯示順序 */
+typedef enum { MENU_START, MENU_CHARACTER, MENU_SHOP, MENU_QUIT, MENU_COUNT } MenuItem;
+
 typedef struct {
     bool jump_pressed;      /* pressed：這一刻剛按下 */
     bool jump_held;         /* held：持續按著 */
     bool duck_held;
     bool pause_pressed;
-    bool shop_pressed;      /* 進出商店 */
+    bool back_pressed;      /* 返回上一層；遊戲中為暫停 */
     bool menu_up_pressed;
     bool menu_down_pressed;
     bool confirm_pressed;
@@ -74,6 +78,10 @@ typedef struct {
 } Coin;
 
 typedef struct {
+    float x, y, w, h;           /* 左上角與大小 */
+} Box;
+
+typedef struct {
     GamePhase phase;
     float     phase_time;       /* 進入目前畫面後經過的秒數 */
 
@@ -85,17 +93,21 @@ typedef struct {
     float     distance;         /* px */
     int       score;            /* 本局距離，公尺 */
     int       run_coins;        /* 本局撿到的金幣 */
+    bool      new_record;       /* 本局是否刷新最高分，結束畫面用 */
+    float     spawn_distance;   /* 再前進多少 px 生成下一組障礙 */
 
     bool      shield_ready;
     float     invincible_time;  /* 剩餘無敵秒數 */
 
     Progress  progress;
+    int       menu_cursor;      /* MenuItem */
     int       shop_cursor;
+    bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;
 } GameState;
 
-/* 程式啟動時呼叫一次，停在標題畫面。seed 可為任意值。 */
+/* 程式啟動時呼叫一次，停在主畫面。seed 可為任意值。 */
 void game_init(GameState *g, uint32_t seed);
 
 /* 推進一步，dt 固定傳入 TICK。 */
@@ -103,5 +115,8 @@ void game_update(GameState *g, const GameInput *in, float dt);
 
 /* 取出累積的事件並清空。 */
 unsigned game_take_events(GameState *g);
+
+/* 玩家外觀的範圍，隨站立或蹲下改變。碰撞框會再內縮 HITBOX_INSET。 */
+Box game_player_box(const GameState *g);
 
 #endif
