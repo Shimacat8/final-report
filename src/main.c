@@ -7,18 +7,14 @@
 #include "audio.h"
 #include "game.h"
 #include "render.h"
-#include "storage.h"
 
 int main(void)
 {
-    /* 切到執行檔所在位置，之後 assets/ 和 save.dat 都用相對路徑 */
+    /* 切到執行檔所在位置，之後 assets/ 都用相對路徑 */
     ChangeDirectory(GetApplicationDirectory());
 
-    SaveData save;
-    storage_load(&save);
-
     static GameState game;
-    game_init(&game, (uint32_t)time(NULL), &save);
+    game_init(&game, (uint32_t)time(NULL));
 
     if (!render_init()) {
         fprintf(stderr, "Failed to open window\n");

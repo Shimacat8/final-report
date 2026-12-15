@@ -13,11 +13,12 @@
 - 跳躍、蹲下、空中快速下墜
 - 兩類障礙物：地面障礙（單個或成群）、飛行障礙（不同高度）
 - 速度遞增，以距離計分
-- 金幣隨機出現在路上，跨局累積
+- 金幣隨機出現在路上，重玩時累積
 - 商店：用金幣解鎖 2 種道具、2 個額外角色
-- 存檔：最高分、金幣、已解鎖與已選用的項目
 - 標題、商店、遊戲中、暫停、結束五個畫面，可立即重玩
 - 音效（跳躍、金幣、購買、里程碑、碰撞）與背景音樂，可靜音
+
+**不做存檔**：最高分、金幣、解鎖項目在重玩時保留，關閉遊戲就歸零。
 
 **第一版不做**：二段跳、角色專屬能力、關卡編輯。等第一版完成後再挑（見第 10 節）。
 
@@ -52,7 +53,7 @@
 | **audio** 音效 | 載入音檔，依事件播放，管理背景音樂與靜音 | 判斷遊戲規則、修改遊戲狀態 |
 | **render** 渲染 | 載入圖片，依遊戲狀態畫出畫面 | 修改遊戲狀態（只拿到 `const` 指標） |
 
-`main.c` 負責把三者接起來：讀輸入、跑主迴圈、呼叫各模組。存檔的讀寫放在 `storage.c`。商店規則（價格、購買、選用）屬於遊戲邏輯，但獨立成 `shop.c`，避免 `game.c` 太大。
+`main.c` 負責把三者接起來：讀輸入、跑主迴圈、呼叫各模組。商店規則（價格、購買、選用）屬於遊戲邏輯，但獨立成 `shop.c`，避免 `game.c` 太大。
 
 三條規則：
 
@@ -67,15 +68,14 @@ final-report/
 ├── PLAN.md
 ├── README.md            編譯方式、操作說明
 ├── Makefile
-├── .gitignore           忽略編譯產物與存檔
+├── .gitignore           忽略編譯產物
 ├── src/
 │   ├── main.c           主迴圈、輸入
 │   ├── game.h / game.c  遊戲邏輯
 │   ├── config.h         所有可調數值(重力、速度、間距…)
 │   ├── shop.h / shop.c  商店：購買、選用
 │   ├── audio.h / audio.c
-│   ├── render.h / render.c
-│   └── storage.h / storage.c
+│   └── render.h / render.c
 ├── tests/
 │   └── test_game.c      邏輯測試,不需要 raylib
 └── assets/
@@ -109,27 +109,26 @@ enum {                   /* 事件用位元旗標，可同時發生多個 */
     EVENT_COIN      = 1 << 4,
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
     EVENT_PURCHASE  = 1 << 6,
-    EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
-    EVENT_SAVE      = 1 << 8    /* 存檔內容有變，請 main.c 寫檔 */
+    EVENT_DENIED    = 1 << 7    /* 金幣不足 */
 };
 
 typedef enum { ITEM_NONE, ITEM_MAGNET, ITEM_SHIELD } ItemId;
 
-typedef struct {         /* 跨局保留的資料，也是存檔內容 */
+typedef struct {         /* 重玩時保留的資料，不存檔 */
     int      high_score;
     int      coins;
     unsigned items_unlocked;       /* 位元旗標，每種道具一個位元 */
     unsigned characters_unlocked;
     int      item_selected;        /* ItemId */
     int      character_selected;
-} SaveData;
+} Progress;
 
 typedef struct {
     GamePhase phase;
     Player    player;
     Obstacle  obstacles[MAX_OBSTACLES];  /* 固定大小陣列，不用 malloc */
     Coin      coins[MAX_COINS];
-    SaveData  save;
+    Progress  progress;
     float     speed, distance, phase_time;
     int       score, run_coins;          /* 本局距離、本局金幣 */
     bool      shield_ready;
@@ -139,7 +138,7 @@ typedef struct {
     unsigned  events;
 } GameState;
 
-void     game_init(GameState *g, uint32_t seed, const SaveData *save);
+void     game_init(GameState *g, uint32_t seed);
 void     game_update(GameState *g, const GameInput *in, float dt);
 unsigned game_take_events(GameState *g);      /* 取出事件並清空 */
 
@@ -156,10 +155,6 @@ void audio_shutdown(void);
 bool render_init(void);
 void render_draw(const GameState *g);
 void render_shutdown(void);
-
-/* storage.h */
-void storage_load(SaveData *out);             /* 檔案不存在或損壞時給預設值 */
-bool storage_save(const SaveData *save);
 ```
 
 介面定案後，各模組可以同時開發。
@@ -177,12 +172,9 @@ while (!WindowShouldClose()) {
         clear_pressed(&input);           /* 一次按鍵只觸發一次 */
         acc -= TICK;
     }
-    unsigned events = game_take_events(&game);
-    if (events & EVENT_SAVE) storage_save(&game.save);
-    audio_update(events, game.phase);
+    audio_update(game_take_events(&game), game.phase);
     render_draw(&game);
 }
-storage_save(&game.save);                /* 中途離開也保留金幣 */
 ```
 
 `pressed` 要保留到下一次邏輯更新才清除。否則在 144Hz 螢幕上，有些畫面沒有執行邏輯更新，按鍵就會遺失。
@@ -237,20 +229,20 @@ storage_save(&game.save);                /* 中途離開也保留金幣 */
 - 每段障礙間距有 40% 機率出現一組，每組 3 到 5 枚。
 - 兩種排法：在地面排成一列，或沿著跳躍弧線排在地面障礙上方。
 - 金幣不會和障礙重疊，也不會引誘玩家跳向必死的位置。
-- 撿到立刻加進總金幣，死亡或中途離開都不會損失。
+- 撿到立刻加進總金幣，死亡不會損失。
 
 **商店**
 
 | 項目 | 價格 | 效果 |
 |---|---|---|
-| 磁鐵 | 150 | 自動吸取附近 150 px 內的金幣 |
-| 護盾 | 300 | 每局擋下一次碰撞，之後無敵 1 秒 |
-| 角色 B | 200 | 只換外觀 |
-| 角色 C | 500 | 只換外觀 |
+| 磁鐵 | 50 | 自動吸取附近 150 px 內的金幣 |
+| 護盾 | 100 | 每局擋下一次碰撞，之後無敵 1 秒 |
+| 角色 B | 50 | 只換外觀 |
+| 角色 C | 150 | 只換外觀 |
 
-- 解鎖是永久的，不是消耗品。每局只能帶一種道具。
+- 解鎖後到關閉遊戲前都能使用，不是消耗品。每局只能帶一種道具。
 - 角色第一版只換外觀，碰撞框和跳躍都相同，難度只需要調一次。
-- 估算每分鐘最多出現約 80 枚。若實際撿到 50 枚，全部解鎖共 1150 枚，約需玩 23 分鐘。展示時若嫌太久，降低價格即可。
+- 估算每分鐘最多出現約 80 枚。若實際撿到 50 枚，全部解鎖共 350 枚，約需玩 7 分鐘。因為不存檔，價格要讓玩家一次遊玩就買得到。
 
 ## 6. 音效與美術
 
@@ -286,7 +278,7 @@ storage_save(&game.save);                /* 中途離開也保留金幣 */
 |---|---|---|
 | **M0 環境** | 安裝 raylib、Makefile、目錄骨架 | `mingw32-make run` 開出視窗；測試能執行 |
 | **M1 邏輯** | `game.c` 的跑酷規則、金幣與測試，畫面用方塊 | 能完整玩一局並重玩，測試全過 |
-| **M2 商店與存檔** | `shop.c`、`storage.c`、兩種道具、角色選擇 | 能賺金幣、購買、選用；重開程式後資料還在 |
+| **M2 商店** | `shop.c`、兩種道具、角色選擇 | 能賺金幣、購買、選用；重玩後仍保留 |
 | **M3 音效** | `audio.c`、事件串接、靜音 | 各事件聲音正確；沒有音訊裝置時仍可玩 |
 | **M4 渲染** | 圖片、動畫、捲動背景、分數與各畫面 UI | 方塊全部換成圖片；縮放視窗不變形 |
 | **M5 手感** | 長按跳高、短按跳低、難度曲線、金幣與價格平衡 | 找幾個人試玩並調過數值 |
@@ -309,7 +301,6 @@ M1 最重要：方塊版如果不好玩，換上圖片也不會變好玩。
 - 金幣不和障礙重疊；每枚只能撿一次
 - 金幣不足時不能購買且不扣款；已解鎖的項目不會重複扣款；未解鎖的不能選用
 - 護盾每局只擋一次
-- 存檔寫入再讀回內容相同；檔案不存在或損壞時使用預設值
 
 **手動測試**：畫面、音效、按鍵手感、縮放視窗、長時間遊玩。
 
@@ -363,13 +354,12 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w6
 - [ ] 方塊版畫面
 - [ ] 邏輯測試
 
-**M2 商店與存檔**
+**M2 商店**
 
-- [ ] 存檔讀寫，檔案損壞時使用預設值
 - [ ] 商店的購買與選用
 - [ ] 磁鐵、護盾
 - [ ] 角色選擇
-- [ ] 商店與存檔測試
+- [ ] 商店測試
 
 **M3 音效**
 
@@ -408,6 +398,6 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w6
 | 課程是否允許使用 raylib？ | 允許 |
 | 只需要在 Windows 上執行嗎？ | 是 |
 | 角色與世界觀的主題？ | M1 先用方塊，M4 前決定 |
-| 是否有指定要展示的 C 語言技巧（例如動態記憶體、鏈結串列、檔案處理）？ | 沒有；目前設計已用到結構、指標、列舉、位元運算、檔案處理 |
+| 是否有指定要展示的 C 語言技巧（例如動態記憶體、鏈結串列、檔案處理）？ | 沒有；目前設計已用到結構、指標、列舉、位元運算 |
 
 **第一版完成後可以加的功能**（依建議順序）：日夜切換、二段跳、角色專屬能力、更多道具與角色。

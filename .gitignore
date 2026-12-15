@@ -2,6 +2,3 @@
 build/
 *.exe
 *.dll
-
-# 玩家存檔
-save.dat

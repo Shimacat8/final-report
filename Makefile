@@ -19,7 +19,7 @@ SRCS := $(wildcard src/*.c)
 OBJS := $(SRCS:src/%.c=build/%.o)
 
 # 測試刻意不連結 raylib：這些檔案若用到 raylib，測試就會編譯失敗
-TEST_OBJS := build/test_game.o build/game.o build/shop.o build/storage.o
+TEST_OBJS := build/test_game.o build/game.o build/shop.o
 
 .PHONY: all run test clean
 

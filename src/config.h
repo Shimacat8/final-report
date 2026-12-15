@@ -53,9 +53,9 @@
 /* 道具與價格 */
 #define MAGNET_RADIUS       150.0f
 #define SHIELD_INVINCIBLE   1.0f    /* 護盾擋下碰撞後的無敵秒數 */
-#define PRICE_MAGNET        150
-#define PRICE_SHIELD        300
-#define PRICE_CHARACTER_B   200
-#define PRICE_CHARACTER_C   500
+#define PRICE_MAGNET        50
+#define PRICE_SHIELD        100
+#define PRICE_CHARACTER_B   50
+#define PRICE_CHARACTER_C   150
 
 #endif

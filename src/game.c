@@ -1,13 +1,13 @@
 #include "game.h"
 
-void game_init(GameState *g, uint32_t seed, const SaveData *save)
+void game_init(GameState *g, uint32_t seed)
 {
     *g = (GameState){0};
     g->phase = PHASE_TITLE;
     g->player.y = GROUND_Y;
     g->player.on_ground = true;
     g->speed = SPEED_START;
-    g->save = *save;
+    g->progress.characters_unlocked = 1u << CHARACTER_A;
     g->rng = seed != 0 ? seed : 1;  /* xorshift 的狀態不能是 0 */
 }
 

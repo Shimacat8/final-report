@@ -35,15 +35,14 @@ enum {
     EVENT_COIN      = 1 << 4,
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
     EVENT_PURCHASE  = 1 << 6,
-    EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
-    EVENT_SAVE      = 1 << 8    /* 存檔內容有變，由 main.c 寫檔 */
+    EVENT_DENIED    = 1 << 7    /* 金幣不足 */
 };
 
 typedef enum { ITEM_NONE, ITEM_MAGNET, ITEM_SHIELD, ITEM_COUNT } ItemId;
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
 
-/* 跨局保留的資料，也是存檔內容 */
+/* 重玩時保留的資料。不存檔，關閉遊戲就歸零。 */
 typedef struct {
     int         high_score;             /* 公尺 */
     int         coins;
@@ -51,7 +50,7 @@ typedef struct {
     unsigned    characters_unlocked;    /* 第 n 個位元代表 CharacterId n */
     ItemId      item_selected;
     CharacterId character_selected;
-} SaveData;
+} Progress;
 
 typedef struct {
     float y;            /* 腳底的 Y 座標，站在地面時為 GROUND_Y */
@@ -90,14 +89,14 @@ typedef struct {
     bool      shield_ready;
     float     invincible_time;  /* 剩餘無敵秒數 */
 
-    SaveData  save;
+    Progress  progress;
     int       shop_cursor;
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;
 } GameState;
 
-/* 初始化並停在標題畫面。seed 可為任意值。 */
-void game_init(GameState *g, uint32_t seed, const SaveData *save);
+/* 程式啟動時呼叫一次，停在標題畫面。seed 可為任意值。 */
+void game_init(GameState *g, uint32_t seed);
 
 /* 推進一步，dt 固定傳入 TICK。 */
 void game_update(GameState *g, const GameInput *in, float dt);
