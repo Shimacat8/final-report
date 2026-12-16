@@ -12,7 +12,7 @@ CC     := gcc
 CFLAGS := -std=c11 -Wall -Wextra -g -O2 -MMD -MP
 # raylib 與 gcc 的函式庫靜態連結。MSYS2 的 raylib 只能搭配 DLL 版的 glfw，
 # 所以 glfw3.dll 會複製到 game.exe 旁邊，打包時要一起附上。
-LDLIBS := -static -lraylib -l:libglfw3.dll.a -lopengl32 -lgdi32 -lwinmm
+LDLIBS := -static -lraylib -l:libglfw3.dll.a -lopengl32 -lgdi32 -lwinmm -limm32
 GLFW_DLL := $(dir $(shell $(CC) -print-file-name=libglfw3.dll.a))../bin/glfw3.dll
 
 SRCS := $(wildcard src/*.c)
