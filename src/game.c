@@ -183,23 +183,26 @@ static float jump_height(float t)
     return JUMP_SPEED * t - 0.5f * GRAVITY * t * t;
 }
 
-/* 在障礙上方排成跳躍弧線，或在障礙後方的空地排成一列。 */
-static void spawn_coins(GameState *g, const Obstacle *o, float gap, float speed, float chance)
+/* 在障礙（或洞）上方排成跳躍弧線，或在後方的空地排成一列。x、w 是障礙的位置與寬度。 */
+static void spawn_coins(GameState *g, float x, float w, float floor_y, bool can_arc,
+                        float gap, float speed)
 {
-    if (rng_float(g) >= chance) return;
-
-    int  count = rng_range(g, COIN_GROUP_MIN, COIN_GROUP_MAX);
-    bool on_floor = o->type == OBSTACLE_SMALL || o->type == OBSTACLE_LARGE;
-    bool arc = on_floor && rng_float(g) < COIN_ARC_CHANCE;
-    float center = arc ? o->x + o->w / 2.0f : o->x + o->w + gap / 2.0f;
-    float body_y = o->floor_y - PLAYER_STAND_H / 2.0f;
+    int   count = rng_range(g, COIN_GROUP_MIN, COIN_GROUP_MAX);
+    bool  arc = can_arc && rng_float(g) < COIN_ARC_CHANCE;
+    float center = arc ? x + w / 2.0f : x + w + gap / 2.0f;
+    float body_y = floor_y - PLAYER_STAND_H / 2.0f;
 
     for (int i = 0; i < count; i++) {
         float offset = ((float)i - (float)(count - 1) / 2.0f) * COIN_SPACING;
-        /* 玩家在障礙正上方到達最高點時，身體中心經過的路徑 */
+        /* 玩家在正上方到達最高點時，身體中心經過的路徑 */
         float y = arc ? body_y - jump_height(JUMP_SPEED / GRAVITY + offset / speed) : body_y;
         add_coin(g, center + offset, y);
     }
+}
+
+static bool is_jumped_over(const Obstacle *o)
+{
+    return o->type == OBSTACLE_SMALL || o->type == OBSTACLE_LARGE;
 }
 
 static void spawn_single(GameState *g, float x)
@@ -207,62 +210,108 @@ static void spawn_single(GameState *g, float x)
     Obstacle o = make_obstacle(g, x, GROUND_Y, g->speed);
     float gap = random_gap(g, g->speed);
     add_obstacle(g, &o);
-    spawn_coins(g, &o, gap, g->speed, COIN_GROUP_CHANCE);
+    if (rng_float(g) < COIN_GROUP_CHANCE) spawn_coins(g, x, o.w, GROUND_Y, is_jumped_over(&o), gap, g->speed);
     g->spawn_distance += o.w + gap;
 }
 
-/* 一次生成整段道路，以及上下兩層的障礙與金幣。 */
-static void spawn_road(GameState *g, Road *road, float x)
+static void add_road(GameState *g, float x, float w)
+{
+    for (int i = 0; i < MAX_ROADS; i++) {
+        if (!g->roads[i].active) {
+            g->roads[i] = (Road){ true, x, GROUND_Y - ROAD_HEIGHT, w };
+            return;
+        }
+    }
+}
+
+typedef struct {
+    float start, end;           /* 相對於道路入口 */
+} Hole;
+
+/* 上層：障礙與洞隨機穿插，每個之後都留間距。回傳道路總長。 */
+static float spawn_upper_lane(GameState *g, float x, bool coins, Hole *holes, int hole_count)
 {
     float top = GROUND_Y - ROAD_HEIGHT;
+    int   obstacles_left = rng_range(g, ROAD_OBSTACLES_MIN, ROAD_OBSTACLES_MAX);
+    int   holes_left = hole_count;
+    float at = g->speed * ROAD_ENTRY_SECONDS;
+    float section_start = 0.0f;
 
-    /* 金幣：只有上層、只有下層、兩層都有，機率相同 */
-    int   reward = rng_range(g, 0, 2);
-    float upper_chance = reward != 1 ? 1.0f : 0.0f;
-    float lower_chance = reward != 0 ? 1.0f : 0.0f;
-
-    /* 上層 */
-    float length = g->speed * ROAD_ENTRY_SECONDS;
-    for (int n = rng_range(g, ROAD_OBSTACLES_MIN, ROAD_OBSTACLES_MAX); n > 0; n--) {
-        float speed = speed_after(g, length);
-        Obstacle o = make_obstacle(g, x + length, top, speed);
-        float gap = random_gap(g, speed);
-        add_obstacle(g, &o);
-        spawn_coins(g, &o, gap, speed, upper_chance);
-        length += o.w + gap;
-    }
-    *road = (Road){ true, x, top, length };
-
-    /* 下層：最後一個要離出口夠遠 */
-    float at = random_gap(g, g->speed);
-    while (at + HANGING_W + speed_after(g, at) * GAP_SECONDS < length) {
+    while (obstacles_left + holes_left > 0) {
         float speed = speed_after(g, at);
+        float gap = random_gap(g, speed);
+        float w;
+        bool  can_arc = true;
+
+        if (rng_range(g, 1, obstacles_left + holes_left) <= holes_left) {
+            w = PLAYER_STAND_W + speed * ROAD_HOLE_SECONDS;
+            add_road(g, x + section_start, at - section_start);
+            section_start = at + w;
+            holes[hole_count - holes_left] = (Hole){ at, at + w };
+            holes_left--;
+        } else {
+            Obstacle o = make_obstacle(g, x + at, top, speed);
+            add_obstacle(g, &o);
+            w = o.w;
+            can_arc = is_jumped_over(&o);
+            obstacles_left--;
+        }
+        if (coins) spawn_coins(g, x + at, w, top, can_arc, gap, speed);
+        at += w + gap;
+    }
+    add_road(g, x + section_start, at - section_start);
+    return at;
+}
+
+/* 下層：吊掛障礙。避開洞的正下方與後面一小段，讓掉下來的玩家有時間反應。 */
+static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
+                             const Hole *holes, int hole_count)
+{
+    float at = random_gap(g, g->speed);
+    for (;;) {
+        for (int i = 0; i < hole_count; i++) {
+            float safe = holes[i].end + speed_after(g, at) * ROAD_HOLE_SAFE_SECONDS;
+            if (at + HANGING_W > holes[i].start && at < safe) at = safe;
+        }
+        float speed = speed_after(g, at);
+        if (at + HANGING_W + speed * GAP_SECONDS >= length) return;
+
         Obstacle o = make_hanging(x + at);
         float gap = random_gap(g, speed);
         add_obstacle(g, &o);
-        if (at + o.w + gap < length) spawn_coins(g, &o, gap, speed, lower_chance);
+        if (coins && at + o.w + gap < length) spawn_coins(g, o.x, o.w, GROUND_Y, false, gap, speed);
         at += o.w + gap;
     }
+}
 
+/* 一次生成整條道路，以及上下兩層的障礙與金幣。 */
+static void spawn_road(GameState *g, float x)
+{
+    /* 金幣：只有上層、只有下層、兩層都有，機率相同 */
+    int  reward = rng_range(g, 0, 2);
+    Hole holes[ROAD_HOLES_MAX];
+    int  hole_count = rng_float(g) < ROAD_HOLE_CHANCE ? rng_range(g, 1, ROAD_HOLES_MAX) : 0;
+
+    float length = spawn_upper_lane(g, x, reward != 1, holes, hole_count);
+    spawn_lower_lane(g, x, length, reward != 0, holes, hole_count);
     g->spawn_distance += length + speed_after(g, length) * ROAD_EXIT_SECONDS;
 }
 
 static void spawn(GameState *g, float x)
 {
-    if (g->score >= ROAD_MIN_METERS && rng_float(g) < ROAD_CHANCE) {
-        for (int i = 0; i < MAX_ROADS; i++) {
-            if (!g->roads[i].active) {
-                spawn_road(g, &g->roads[i], x);
-                return;
-            }
-        }
+    int free_sections = 0;
+    for (int i = 0; i < MAX_ROADS; i++) free_sections += !g->roads[i].active;
+
+    if (g->score >= ROAD_MIN_METERS && free_sections > ROAD_HOLES_MAX && rng_float(g) < ROAD_CHANCE) {
+        spawn_road(g, x);
+    } else {
+        spawn_single(g, x);
     }
-    spawn_single(g, x);
 }
 
 /* ---------- 遊戲中 ---------- */
 
-/* 玩家目前水平位置上的道路，沒有則回傳 NULL。道路之間有間隔，最多只會有一段。 */
+/* 玩家目前水平位置上的路面，沒有則回傳 NULL。洞比玩家寬，所以最多只會有一段。 */
 static const Road *road_at_player(const GameState *g)
 {
     for (int i = 0; i < MAX_ROADS; i++) {
@@ -286,7 +335,7 @@ static void land(GameState *g, float y)
     g->events |= EVENT_LAND;
 }
 
-/* 道路入口移到玩家身上時，若身體卡在路面的高度，就決定走上層或下層。 */
+/* 路面的前緣（入口或洞的另一側）移到玩家身上時，若身體卡在路面的高度，就決定走上層或下層。 */
 static void enter_road(GameState *g)
 {
     Player *p = &g->player;
@@ -311,7 +360,7 @@ static void update_player(GameState *g, const GameInput *in, float dt)
         p->on_ground = false;
         g->events |= EVENT_JUMP;
     } else if (p->on_ground && p->y < GROUND_Y && !road) {
-        p->on_ground = false;   /* 走到道路盡頭，開始落下 */
+        p->on_ground = false;   /* 走到洞或道路盡頭，開始落下 */
     }
 
     if (!p->on_ground) {
