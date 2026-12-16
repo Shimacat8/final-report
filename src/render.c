@@ -11,6 +11,7 @@ static const Color GROUND    = { 203, 213, 224, 255 };
 static const Color PLAYER    = {  49, 130, 206, 255 };
 static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color FLYER     = { 197,  48,  48, 255 };
+static const Color EITHER    = { 128,  90, 213, 255 };   /* 可蹲可跳 */
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 
@@ -52,6 +53,8 @@ static void draw_world(const GameState *g)
         [OBSTACLE_LARGE]   = PLANT,
         [OBSTACLE_FLYING]  = FLYER,
         [OBSTACLE_HANGING] = ACCENT,
+        [OBSTACLE_SPIKE]   = FLYER,
+        [OBSTACLE_BAR]     = EITHER,
     };
 
     DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, LOGIC_HEIGHT - (int)GROUND_Y, GROUND);
@@ -78,10 +81,21 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
+        if (o->type == OBSTACLE_SPIKE) {
+            float half = o->w / 2.0f, bottom = o->y + o->h;
+            for (int n = 0; n < 2; n++) {
+                float left = o->x + half * (float)n;
+                DrawTriangle((Vector2){ left + half / 2.0f, o->y }, (Vector2){ left, bottom },
+                             (Vector2){ left + half, bottom }, colors[o->type]);
+            }
+            continue;
+        }
+        bool  mid = o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;
+        Color color = mid ? EITHER : colors[o->type];
         float w = o->w / (float)o->count;
         for (int n = 0; n < o->count; n++) {
             Rectangle r = { o->x + w * (float)n + 1.0f, o->y, w - 2.0f, o->h };
-            DrawRectangleRec(r, colors[o->type]);
+            DrawRectangleRec(r, color);
         }
     }
 

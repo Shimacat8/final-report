@@ -63,7 +63,7 @@ typedef struct {
     bool  ducking;
 } Player;
 
-typedef enum { OBSTACLE_SMALL, OBSTACLE_LARGE, OBSTACLE_FLYING, OBSTACLE_HANGING } ObstacleType;
+typedef enum { OBSTACLE_SMALL, OBSTACLE_LARGE, OBSTACLE_FLYING, OBSTACLE_HANGING, OBSTACLE_SPIKE, OBSTACLE_BAR } ObstacleType;
 
 typedef struct {
     bool         active;

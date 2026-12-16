@@ -120,41 +120,81 @@ static float random_gap(GameState *g, float speed)
     return speed * GAP_SECONDS * (1.0f + rng_float(g) * (GAP_RANDOM_MAX - 1.0f));
 }
 
-static Obstacle make_obstacle(GameState *g, float x, float floor_y, float speed)
+/* 從 top 垂到離路面 FLYING_MID 的高度，只能蹲下通過。 */
+static Obstacle make_hanging(float x, float floor_y, float top)
 {
-    Obstacle o = { .active = true, .count = 1, .x = x, .floor_y = floor_y };
-
-    if (g->score >= FLYING_MIN_METERS && rng_float(g) < FLYING_CHANCE) {
-        static const float heights[] = { FLYING_LOW, FLYING_MID, FLYING_HIGH };
-        o.type = OBSTACLE_FLYING;
-        o.w = FLYING_W;
-        o.h = FLYING_H;
-        o.y = floor_y - heights[rng_range(g, 0, 2)] - FLYING_H;
-    } else if (rng_range(g, 0, 1) == 0) {
-        o.type = OBSTACLE_SMALL;
-        o.count = rng_range(g, 1, 3);
-        o.w = SMALL_W * (float)o.count;
-        o.h = SMALL_H;
-        o.y = floor_y - SMALL_H;
-    } else {
-        o.type = OBSTACLE_LARGE;
-        o.count = rng_range(g, 1, speed > LARGE_TRIPLE_MIN_SPEED ? 3 : 2);
-        o.w = LARGE_W * (float)o.count;
-        o.h = LARGE_H;
-        o.y = floor_y - LARGE_H;
-    }
-    return o;
-}
-
-/* 從道路底面垂下來，只能蹲下通過。 */
-static Obstacle make_hanging(float x)
-{
-    float top = GROUND_Y - ROAD_HEIGHT + ROAD_THICKNESS;
     return (Obstacle){
         .active = true, .type = OBSTACLE_HANGING, .count = 1,
-        .x = x, .y = top, .w = HANGING_W, .h = GROUND_Y - FLYING_MID - top,
+        .x = x, .y = top, .w = HANGING_W, .h = floor_y - FLYING_MID - top,
+        .floor_y = floor_y,
+    };
+}
+
+static Obstacle make_spike(float x)
+{
+    return (Obstacle){
+        .active = true, .type = OBSTACLE_SPIKE, .count = 1,
+        .x = x, .y = GROUND_Y - SPIKE_H, .w = SPIKE_W, .h = SPIKE_H,
         .floor_y = GROUND_Y,
     };
+}
+
+static Obstacle make_bar(float x)
+{
+    return (Obstacle){
+        .active = true, .type = OBSTACLE_BAR, .count = 1,
+        .x = x, .y = GROUND_Y - BAR_BOTTOM - BAR_H, .w = BAR_W, .h = BAR_H,
+        .floor_y = GROUND_Y,
+    };
+}
+
+static Obstacle make_flying(float x, float floor_y, float bottom)
+{
+    return (Obstacle){
+        .active = true, .type = OBSTACLE_FLYING, .count = 1,
+        .x = x, .y = floor_y - bottom - FLYING_H, .w = FLYING_W, .h = FLYING_H,
+        .floor_y = floor_y,
+    };
+}
+
+static Obstacle make_block(float x, float floor_y, ObstacleType type, int count)
+{
+    float w = type == OBSTACLE_SMALL ? SMALL_W : LARGE_W;
+    float h = type == OBSTACLE_SMALL ? SMALL_H : LARGE_H;
+    return (Obstacle){
+        .active = true, .type = type, .count = count,
+        .x = x, .y = floor_y - h, .w = w * (float)count, .h = h,
+        .floor_y = floor_y,
+    };
+}
+
+typedef enum { ACTION_JUMP, ACTION_DUCK, ACTION_EITHER, ACTION_COUNT } Action;
+
+/* 一般地面與上層的障礙 */
+static Obstacle make_obstacle(GameState *g, float x, float floor_y, float speed)
+{
+    bool   variety = g->score >= VARIETY_MIN_METERS;
+    Action action = variety ? (Action)rng_range(g, 0, ACTION_COUNT - 1) : ACTION_JUMP;
+
+    if (action == ACTION_DUCK) return make_hanging(x, floor_y, 0.0f);
+    if (action == ACTION_EITHER) return make_flying(x, floor_y, FLYING_MID);
+
+    switch (rng_range(g, 0, variety ? 2 : 1)) {
+    case 0:  return make_block(x, floor_y, OBSTACLE_SMALL, rng_range(g, 1, 3));
+    case 1:  return make_block(x, floor_y, OBSTACLE_LARGE,
+                               rng_range(g, 1, speed > LARGE_TRIPLE_MIN_SPEED ? 3 : 2));
+    default: return make_flying(x, floor_y, FLYING_LOW);
+    }
+}
+
+/* 道路下層的障礙 */
+static Obstacle make_lower_obstacle(GameState *g, float x, bool allow_spike)
+{
+    switch ((Action)rng_range(g, allow_spike ? 0 : 1, ACTION_COUNT - 1)) {
+    case ACTION_JUMP:   return make_spike(x);
+    case ACTION_EITHER: return make_bar(x);
+    default:            return make_hanging(x, GROUND_Y, GROUND_Y - ROAD_HEIGHT + ROAD_THICKNESS);
+    }
 }
 
 static void add_obstacle(GameState *g, const Obstacle *o)
@@ -263,7 +303,7 @@ static float spawn_upper_lane(GameState *g, float x, bool coins, Hole *holes, in
     return at;
 }
 
-/* 下層：吊掛障礙。避開洞的正下方與後面一小段，讓掉下來的玩家有時間反應。 */
+/* 下層的障礙。避開洞的正下方與後面一小段，讓掉下來的玩家有時間反應。 */
 static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
                              const Hole *holes, int hole_count)
 {
@@ -276,7 +316,12 @@ static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
         float speed = speed_after(g, at);
         if (at + HANGING_W + speed * GAP_SECONDS >= length) return;
 
-        Obstacle o = make_hanging(x + at);
+        bool allow_spike = true;
+        for (int i = 0; i < hole_count; i++) {
+            float before_hole = holes[i].start - (at + SPIKE_W);
+            if (before_hole > 0.0f && before_hole < speed * SPIKE_HOLE_SECONDS) allow_spike = false;
+        }
+        Obstacle o = make_lower_obstacle(g, x + at, allow_spike);
         float gap = random_gap(g, speed);
         add_obstacle(g, &o);
         if (coins && at + o.w + gap < length) spawn_coins(g, o.x, o.w, GROUND_Y, false, gap, speed);
