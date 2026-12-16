@@ -47,6 +47,13 @@ static void draw_wallet(const GameState *g)
 
 static void draw_world(const GameState *g)
 {
+    const Color colors[] = {
+        [OBSTACLE_SMALL]   = PLANT,
+        [OBSTACLE_LARGE]   = PLANT,
+        [OBSTACLE_FLYING]  = FLYER,
+        [OBSTACLE_HANGING] = ACCENT,
+    };
+
     DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, LOGIC_HEIGHT - (int)GROUND_Y, GROUND);
     DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, 3, MUTED);
 
@@ -55,6 +62,13 @@ static void draw_world(const GameState *g)
     for (int x = -shift; x < LOGIC_WIDTH; x += 80) {
         DrawRectangle(x, (int)GROUND_Y + 20, 30, 4, MUTED);
         DrawRectangle(x + 45, (int)GROUND_Y + 48, 16, 4, MUTED);
+    }
+
+    for (int i = 0; i < MAX_ROADS; i++) {
+        const Road *r = &g->roads[i];
+        if (!r->active) continue;
+        DrawRectangleRec((Rectangle){ r->x, r->y, r->w, ROAD_THICKNESS }, GROUND);
+        DrawRectangleRec((Rectangle){ r->x, r->y, r->w, 3.0f }, MUTED);
     }
 
     for (int i = 0; i < MAX_COINS; i++) {
@@ -67,7 +81,7 @@ static void draw_world(const GameState *g)
         float w = o->w / (float)o->count;
         for (int n = 0; n < o->count; n++) {
             Rectangle r = { o->x + w * (float)n + 1.0f, o->y, w - 2.0f, o->h };
-            DrawRectangleRec(r, o->type == OBSTACLE_FLYING ? FLYER : PLANT);
+            DrawRectangleRec(r, colors[o->type]);
         }
     }
 

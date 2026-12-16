@@ -57,20 +57,28 @@ typedef struct {
 } Progress;
 
 typedef struct {
-    float y;            /* 腳底的 Y 座標，站在地面時為 GROUND_Y */
+    float y;            /* 腳底的 Y 座標 */
     float vy;           /* 向下為正 */
-    bool  on_ground;
+    bool  on_ground;    /* 站在地面或上層道路 */
     bool  ducking;
 } Player;
 
-typedef enum { OBSTACLE_SMALL, OBSTACLE_LARGE, OBSTACLE_FLYING } ObstacleType;
+typedef enum { OBSTACLE_SMALL, OBSTACLE_LARGE, OBSTACLE_FLYING, OBSTACLE_HANGING } ObstacleType;
 
 typedef struct {
     bool         active;
     ObstacleType type;
     int          count;         /* 一組有幾個 */
     float        x, y, w, h;    /* 整組的左上角與大小 */
+    float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
 } Obstacle;
+
+/* 上層道路的一段路面。實心，從下層往上跳會頂到底部。
+ * 道路中間的洞，就是前後兩段路面之間的空隙。 */
+typedef struct {
+    bool  active;
+    float x, y, w;              /* 左端、路面高度、長度 */
+} Road;
 
 typedef struct {
     bool  active;
@@ -87,6 +95,7 @@ typedef struct {
 
     Player    player;
     Obstacle  obstacles[MAX_OBSTACLES];
+    Road      roads[MAX_ROADS];
     Coin      coins[MAX_COINS];
 
     float     speed;            /* px/s */
