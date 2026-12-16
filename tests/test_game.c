@@ -43,6 +43,7 @@ static GameState new_run(uint32_t seed)
 static void clear_world(GameState *g)
 {
     memset(g->obstacles, 0, sizeof g->obstacles);
+    memset(g->roads, 0, sizeof g->roads);
     memset(g->coins, 0, sizeof g->coins);
     g->spawn_distance = 1e9f;
 }
@@ -195,6 +196,43 @@ static void test_flyer_heights(void)
     CHECK(survives_flyer(FLYING_HIGH, NONE));
 }
 
+static void test_road(void)
+{
+    float top = GROUND_Y - ROAD_HEIGHT;
+    CHECK(ROAD_HEIGHT < JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY));    /* 跳得上去 */
+
+    GameState g = new_run(1);
+    clear_world(&g);
+    g.roads[0] = (Road){ true, 0.0f, top, 900.0f };
+    steps(&g, NONE, 5);
+    CHECK(g.player.y == GROUND_Y);              /* 不跳就留在下層 */
+
+    step(&g, JUMP);
+    steps(&g, NONE, 40);
+    CHECK(g.player.on_ground && g.player.y == top);     /* 從下方穿過，落在路面 */
+    step(&g, DUCK);
+    CHECK(g.player.ducking && g.player.y == top);
+    step(&g, JUMP);
+    CHECK(!g.player.on_ground && g.player.y < top);     /* 上層也能跳 */
+    steps(&g, NONE, 45);
+    CHECK(g.player.on_ground && g.player.y == top);
+
+    int ticks = 0;
+    while (g.player.on_ground && ticks++ < 600) step(&g, NONE);
+    CHECK(g.roads[0].x + g.roads[0].w <= PLAYER_X);     /* 到盡頭才落下 */
+    steps(&g, NONE, 30);
+    CHECK(g.player.on_ground && g.player.y == GROUND_Y);
+
+    g = new_run(1);                             /* 吊掛障礙：站著會撞，蹲下能過 */
+    put_obstacle(&g, PLAYER_X + 100, top + ROAD_THICKNESS, HANGING_W,
+                 ROAD_HEIGHT - ROAD_THICKNESS - FLYING_MID);
+    GameState standing = g;
+    steps(&standing, NONE, 60);
+    CHECK(standing.phase == PHASE_GAME_OVER);
+    steps(&g, DUCK, 60);
+    CHECK(g.phase == PHASE_PLAYING);
+}
+
 static void test_coins(void)
 {
     GameState g = new_run(1);
@@ -284,16 +322,6 @@ static void test_same_seed_same_run(void)
 
 /* ---------- 生成規則：10,000 組障礙，速度涵蓋最慢到最快 ---------- */
 
-static const Obstacle *rightmost(const GameState *g)
-{
-    const Obstacle *best = NULL;
-    for (int i = 0; i < MAX_OBSTACLES; i++) {
-        const Obstacle *o = &g->obstacles[i];
-        if (o->active && (!best || o->x > best->x)) best = o;
-    }
-    return best;
-}
-
 static bool coin_touches_obstacle(const GameState *g)
 {
     for (int i = 0; i < MAX_COINS; i++) {
@@ -309,69 +337,129 @@ static bool coin_touches_obstacle(const GameState *g)
     return false;
 }
 
+/* 同一層相鄰障礙的最小間距，以目前速度換算成秒。
+ * 越早生成的障礙是以較慢的速度計算間距，所以會略小於 GAP_SECONDS。 */
+static float smallest_gap_seconds(const GameState *g)
+{
+    float smallest = 1e9f;
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        for (int j = 0; j < MAX_OBSTACLES; j++) {
+            const Obstacle *a = &g->obstacles[i], *b = &g->obstacles[j];
+            if (i == j || !a->active || !b->active || a->floor_y != b->floor_y || b->x < a->x) continue;
+            smallest = fminf(smallest, (b->x - (a->x + a->w)) / g->speed);
+        }
+    }
+    return smallest;
+}
+
+static bool can_clear(const GameState *g, const Obstacle *o)
+{
+    if (o->y + o->h <= o->floor_y - FLYING_MID) return true;    /* 蹲下或直接走過 */
+    float above = 2.0f * sqrtf(2.0f * (JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY)
+                                       - (o->floor_y - o->y)) / GRAVITY);
+    return o->w + PLAYER_STAND_W < g->speed * above;
+}
+
+/* 道路範圍內：上層障礙不超出路面，下層只能有吊掛障礙。 */
+static bool fits_roads(const GameState *g, const Obstacle *o)
+{
+    for (int i = 0; i < MAX_ROADS; i++) {
+        const Road *r = &g->roads[i];
+        if (!r->active || o->x + o->w < r->x || o->x > r->x + r->w) continue;
+        bool inside = o->x > r->x && o->x + o->w < r->x + r->w;
+        return inside && (o->floor_y == r->y || o->type == OBSTACLE_HANGING);
+    }
+    return o->floor_y == GROUND_Y && o->type != OBSTACLE_HANGING;
+}
+
 static void test_spawn_rules(void)
 {
-    int spawned = 0, bad_gap = 0, bad_width = 0, bad_coin = 0, coins = 0, max_coins = 0;
-    int by_type[3] = {0};
+    int spawned = 0, roads = 0, bad_width = 0, bad_coin = 0, bad_road = 0;
+    int max_coins = 0, max_obstacles = 0, by_type[4] = {0};
+    float smallest_gap = 1e9f, road_seconds = 0.0f, seconds = 0.0f;
 
     for (uint32_t seed = 1; spawned < 10000; seed++) {
         GameState g = new_run(seed);
         g.invincible_time = 1e6f;
-        Obstacle prev = { .x = -1e9f };
-        float prev_speed = 0.0f;
 
         for (int i = 0; i < 60 * 120; i++) {
-            float before = g.distance;
+            static GameState before;
+            before = g;
             step(&g, NONE);
-            prev.x -= g.distance - before;
+            seconds += TICK;
 
-            const Obstacle *o = rightmost(&g);
-            if (!o || o->x < prev.x + 1.0f) continue;
+            bool changed = false;
+            for (int n = 0; n < MAX_ROADS; n++) {
+                if (!g.roads[n].active || before.roads[n].active) continue;
+                roads++;
+                road_seconds += g.roads[n].w / g.speed;
+            }
+            for (int n = 0; n < MAX_OBSTACLES; n++) {
+                const Obstacle *o = &g.obstacles[n];
+                if (!o->active || before.obstacles[n].active) continue;
+                changed = true;
+                spawned++;
+                by_type[o->type]++;
+                if (!can_clear(&g, o)) bad_width++;
+                if (!fits_roads(&g, o)) bad_road++;
+            }
+            if (!changed) continue;
 
-            float above = 2.0f * sqrtf(2.0f * (JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY)
-                                               - (GROUND_Y - o->y)) / GRAVITY);
-            bool walk_under = o->type == OBSTACLE_FLYING && o->y + o->h <= GROUND_Y - FLYING_MID;
-            if (!walk_under && o->w + PLAYER_STAND_W >= g.speed * above) bad_width++;
-            /* 浮點誤差留 1 px */
-            if (o->x - (prev.x + prev.w) < prev_speed * GAP_SECONDS - 1.0f) bad_gap++;
+            smallest_gap = fminf(smallest_gap, smallest_gap_seconds(&g));
             if (coin_touches_obstacle(&g)) bad_coin++;
-
-            int active = 0;
-            for (int c = 0; c < MAX_COINS; c++) active += g.coins[c].active;
-            if (active > max_coins) max_coins = active;
-
-            by_type[o->type]++;
-            prev = *o;
-            prev_speed = g.speed;
-            spawned++;
+            int coins = 0, obstacles = 0;
+            for (int n = 0; n < MAX_COINS; n++) coins += g.coins[n].active;
+            for (int n = 0; n < MAX_OBSTACLES; n++) obstacles += g.obstacles[n].active;
+            if (coins > max_coins) max_coins = coins;
+            if (obstacles > max_obstacles) max_obstacles = obstacles;
         }
-        coins += g.run_coins;
     }
-    CHECK(bad_gap == 0);
+    CHECK(smallest_gap > 0.8f);
     CHECK(bad_width == 0);
     CHECK(bad_coin == 0);
+    CHECK(bad_road == 0);
     CHECK(max_coins < MAX_COINS);               /* 陣列夠大，不會漏生 */
-    CHECK(by_type[0] > 0 && by_type[1] > 0 && by_type[2] > 0);
-    CHECK(coins > 0);
-    printf("spawn: %d obstacles (small %d, large %d, flying %d), at most %d coins at once\n",
-           spawned, by_type[0], by_type[1], by_type[2], max_coins);
+    CHECK(max_obstacles < MAX_OBSTACLES);
+    CHECK(roads > 0);
+    for (int i = 0; i < 4; i++) CHECK(by_type[i] > 0);
+    printf("spawn: %d obstacles (small %d, large %d, flying %d, hanging %d), smallest gap %.2f s\n",
+           spawned, by_type[0], by_type[1], by_type[2], by_type[3], smallest_gap);
+    printf("spawn: at most %d obstacles and %d coins at once; %d roads, one per %.0f s, %.1f s long\n",
+           max_obstacles, max_coins, roads, seconds / (float)roads, road_seconds / (float)roads);
 }
 
 /* ---------- 自動玩家：能一直活著，代表每組障礙都躲得過 ---------- */
 
-static GameInput bot(const GameState *g)
+typedef enum { ROUTE_LOWER, ROUTE_UPPER, ROUTE_MIXED, ROUTE_COUNT } Route;
+
+static GameInput bot(const GameState *g, Route route)
 {
     GameInput in = {0};
+    if (!g->player.on_ground) return in;
+
+    /* 想走上層時，在入口附近起跳 */
+    for (int i = 0; i < MAX_ROADS; i++) {
+        const Road *r = &g->roads[i];
+        if (!r->active || g->player.y != GROUND_Y) continue;
+        bool want = route == ROUTE_UPPER || (route == ROUTE_MIXED && (int)r->w % 2 == 0);
+        float seconds = (r->x - PLAYER_X) / g->speed;
+        if (want && seconds < 0.3f && seconds > 0.0f) {
+            in.jump_pressed = true;
+            return in;
+        }
+    }
+
     const Obstacle *next = NULL;
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && o->x + o->w > PLAYER_X && (!next || o->x < next->x)) next = o;
+        if (o->active && o->floor_y == g->player.y && o->x + o->w > PLAYER_X &&
+            (!next || o->x < next->x)) next = o;
     }
     if (!next) return in;
 
-    float bottom = GROUND_Y - (next->y + next->h);
-    if (next->type == OBSTACLE_FLYING && bottom >= FLYING_HIGH) return in;
-    if (next->type == OBSTACLE_FLYING && bottom >= FLYING_MID) {
+    float bottom = next->floor_y - (next->y + next->h);
+    if (bottom >= FLYING_HIGH) return in;
+    if (bottom >= FLYING_MID) {
         in.duck_held = next->x < PLAYER_X + 150.0f;
         return in;
     }
@@ -383,23 +471,32 @@ static GameInput bot(const GameState *g)
 
 static void test_bot_survives(void)
 {
-    int deaths = 0, coins = 0;
-    float seconds = 0.0f;
-    for (uint32_t seed = 1; seed <= 100; seed++) {
-        GameState g = new_run(seed);
-        for (int i = 0; i < 60 * 180 && g.phase == PHASE_PLAYING; i++) {
-            step(&g, bot(&g));
-            seconds += TICK;
+    static const char *names[ROUTE_COUNT] = { "lower", "upper", "mixed" };
+    float coins_per_minute[ROUTE_COUNT];
+
+    for (Route route = 0; route < ROUTE_COUNT; route++) {
+        int deaths = 0, coins = 0, upper_ticks = 0, ticks = 0;
+        for (uint32_t seed = 1; seed <= 100; seed++) {
+            GameState g = new_run(seed);
+            for (int i = 0; i < 60 * 180 && g.phase == PHASE_PLAYING; i++) {
+                step(&g, bot(&g, route));
+                ticks++;
+                if (g.player.on_ground && g.player.y != GROUND_Y) upper_ticks++;
+            }
+            if (g.phase != PHASE_PLAYING) {
+                deaths++;
+                printf("bot died: %s route, seed %u at %d m, speed %.0f\n",
+                       names[route], (unsigned)seed, g.score, g.speed);
+            }
+            coins += g.run_coins;
         }
-        if (g.phase != PHASE_PLAYING) {
-            deaths++;
-            printf("bot died: seed %u at %d m, speed %.0f\n", (unsigned)seed, g.score, g.speed);
-        }
-        coins += g.run_coins;
+        coins_per_minute[route] = (float)coins / ((float)ticks * TICK / 60.0f);
+        CHECK(deaths == 0);
+        CHECK((upper_ticks > 0) == (route != ROUTE_LOWER));
+        printf("bot %s: 100 runs of 180 s, %d deaths, %.0f coins per minute, %.0f%% of time on upper road\n",
+               names[route], deaths, coins_per_minute[route], 100.0f * (float)upper_ticks / (float)ticks);
     }
-    CHECK(deaths == 0);
-    printf("bot: 100 runs of 180 s, %d deaths, %.0f coins per minute\n",
-           deaths, (float)coins / (seconds / 60.0f));
+    CHECK(coins_per_minute[ROUTE_UPPER] > coins_per_minute[ROUTE_LOWER]);   /* 上層獎勵較多 */
 }
 
 int main(void)
@@ -412,6 +509,7 @@ int main(void)
     test_fast_fall();
     test_collision_edges();
     test_flyer_heights();
+    test_road();
     test_coins();
     test_score_and_speed();
     test_pause();

@@ -34,7 +34,7 @@
 #define RESTART_DELAY       0.3f    /* 結束後多久才接受按鍵，提示文字也在此時出現 */
 
 /* 障礙 */
-#define MAX_OBSTACLES           16
+#define MAX_OBSTACLES           32
 #define SMALL_W                 24.0f
 #define SMALL_H                 48.0f
 #define LARGE_W                 36.0f
@@ -52,8 +52,21 @@
 #define GAP_SECONDS             0.9f    /* 最小間距 = 速度 × 此秒數 */
 #define GAP_RANDOM_MAX          1.6f    /* 實際間距最多為最小值的幾倍 */
 
+/* 上層道路：上層要跳、金幣多；下層要蹲、金幣少 */
+#define MAX_ROADS               2
+#define ROAD_MIN_METERS         150
+#define ROAD_CHANCE             0.12f   /* 每次生成時，出現道路而非一般障礙的機率 */
+#define ROAD_HEIGHT             110.0f  /* 路面離地高度，必須低於跳躍高度（約 145） */
+#define ROAD_THICKNESS          18.0f
+#define ROAD_OBSTACLES_MIN      2       /* 上層障礙組數 */
+#define ROAD_OBSTACLES_MAX      4
+#define ROAD_ENTRY_SECONDS      1.3f    /* 入口到上層第一組障礙 */
+#define ROAD_EXIT_SECONDS       1.2f    /* 道路結束到下一組地面障礙，含落地時間 */
+#define ROAD_COIN_CHANCE        1.0f    /* 上層每段間距出現金幣的機率 */
+#define HANGING_W               40.0f   /* 下層的吊掛障礙，底部離地 FLYING_MID */
+
 /* 金幣 */
-#define MAX_COINS           32
+#define MAX_COINS           96
 #define COIN_GROUP_CHANCE   0.4f
 #define COIN_GROUP_MIN      3
 #define COIN_GROUP_MAX      5

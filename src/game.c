@@ -1,5 +1,7 @@
 #include "game.h"
 
+#include <stddef.h>
+
 #include "shop.h"
 
 /* ---------- 亂數（xorshift32） ---------- */
@@ -38,6 +40,7 @@ static void start_run(GameState *g)
 {
     g->player = (Player){ .y = GROUND_Y, .on_ground = true };
     for (int i = 0; i < MAX_OBSTACLES; i++) g->obstacles[i].active = false;
+    for (int i = 0; i < MAX_ROADS; i++) g->roads[i].active = false;
     for (int i = 0; i < MAX_COINS; i++) g->coins[i].active = false;
     g->speed = SPEED_START;
     g->distance = 0.0f;
@@ -105,30 +108,63 @@ static void collect_coins(GameState *g)
 
 /* ---------- 生成 ---------- */
 
-static Obstacle make_obstacle(GameState *g, float x)
+/* 生成點再往後 px 的位置到達玩家時，速度會比現在快多少也算進去。 */
+static float speed_after(const GameState *g, float px)
 {
-    Obstacle o = { .active = true, .count = 1, .x = x };
+    float speed = g->speed + SPEED_GAIN * px / g->speed;
+    return speed < SPEED_MAX ? speed : SPEED_MAX;
+}
+
+static float random_gap(GameState *g, float speed)
+{
+    return speed * GAP_SECONDS * (1.0f + rng_float(g) * (GAP_RANDOM_MAX - 1.0f));
+}
+
+static Obstacle make_obstacle(GameState *g, float x, float floor_y, float speed)
+{
+    Obstacle o = { .active = true, .count = 1, .x = x, .floor_y = floor_y };
 
     if (g->score >= FLYING_MIN_METERS && rng_float(g) < FLYING_CHANCE) {
         static const float heights[] = { FLYING_LOW, FLYING_MID, FLYING_HIGH };
         o.type = OBSTACLE_FLYING;
         o.w = FLYING_W;
         o.h = FLYING_H;
-        o.y = GROUND_Y - heights[rng_range(g, 0, 2)] - FLYING_H;
+        o.y = floor_y - heights[rng_range(g, 0, 2)] - FLYING_H;
     } else if (rng_range(g, 0, 1) == 0) {
         o.type = OBSTACLE_SMALL;
         o.count = rng_range(g, 1, 3);
         o.w = SMALL_W * (float)o.count;
         o.h = SMALL_H;
-        o.y = GROUND_Y - SMALL_H;
+        o.y = floor_y - SMALL_H;
     } else {
         o.type = OBSTACLE_LARGE;
-        o.count = rng_range(g, 1, g->speed > LARGE_TRIPLE_MIN_SPEED ? 3 : 2);
+        o.count = rng_range(g, 1, speed > LARGE_TRIPLE_MIN_SPEED ? 3 : 2);
         o.w = LARGE_W * (float)o.count;
         o.h = LARGE_H;
-        o.y = GROUND_Y - LARGE_H;
+        o.y = floor_y - LARGE_H;
     }
     return o;
+}
+
+/* 從道路底面垂下來，只能蹲下通過。 */
+static Obstacle make_hanging(float x)
+{
+    float top = GROUND_Y - ROAD_HEIGHT + ROAD_THICKNESS;
+    return (Obstacle){
+        .active = true, .type = OBSTACLE_HANGING, .count = 1,
+        .x = x, .y = top, .w = HANGING_W, .h = GROUND_Y - FLYING_MID - top,
+        .floor_y = GROUND_Y,
+    };
+}
+
+static void add_obstacle(GameState *g, const Obstacle *o)
+{
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        if (!g->obstacles[i].active) {
+            g->obstacles[i] = *o;
+            return;
+        }
+    }
 }
 
 static void add_coin(GameState *g, float x, float y)
@@ -141,43 +177,110 @@ static void add_coin(GameState *g, float x, float y)
     }
 }
 
-/* 在障礙上方排成跳躍弧線，或在障礙後方的空地排成一列。 */
-static void spawn_coins(GameState *g, const Obstacle *o, float gap)
+/* 起跳 t 秒後離起跳路面的高度 */
+static float jump_height(float t)
 {
-    if (rng_float(g) >= COIN_GROUP_CHANCE) return;
+    return JUMP_SPEED * t - 0.5f * GRAVITY * t * t;
+}
+
+/* 在障礙上方排成跳躍弧線，或在障礙後方的空地排成一列。 */
+static void spawn_coins(GameState *g, const Obstacle *o, float gap, float speed, float chance)
+{
+    if (rng_float(g) >= chance) return;
 
     int  count = rng_range(g, COIN_GROUP_MIN, COIN_GROUP_MAX);
-    bool arc = o->type != OBSTACLE_FLYING && rng_float(g) < COIN_ARC_CHANCE;
+    bool on_floor = o->type == OBSTACLE_SMALL || o->type == OBSTACLE_LARGE;
+    bool arc = on_floor && rng_float(g) < COIN_ARC_CHANCE;
     float center = arc ? o->x + o->w / 2.0f : o->x + o->w + gap / 2.0f;
-    float body_y = GROUND_Y - PLAYER_STAND_H / 2.0f;
+    float body_y = o->floor_y - PLAYER_STAND_H / 2.0f;
 
     for (int i = 0; i < count; i++) {
         float offset = ((float)i - (float)(count - 1) / 2.0f) * COIN_SPACING;
-        float y = body_y;
-        if (arc) {
-            /* 玩家在障礙正上方到達最高點時，身體中心經過的路徑 */
-            float t = offset / g->speed;
-            y -= JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY) - 0.5f * GRAVITY * t * t;
-        }
+        /* 玩家在障礙正上方到達最高點時，身體中心經過的路徑 */
+        float y = arc ? body_y - jump_height(JUMP_SPEED / GRAVITY + offset / speed) : body_y;
         add_coin(g, center + offset, y);
     }
 }
 
+static void spawn_single(GameState *g, float x)
+{
+    Obstacle o = make_obstacle(g, x, GROUND_Y, g->speed);
+    float gap = random_gap(g, g->speed);
+    add_obstacle(g, &o);
+    spawn_coins(g, &o, gap, g->speed, COIN_GROUP_CHANCE);
+    g->spawn_distance += o.w + gap;
+}
+
+/* 一次生成整段道路，以及上下兩層的障礙與金幣。 */
+static void spawn_road(GameState *g, Road *road, float x)
+{
+    float top = GROUND_Y - ROAD_HEIGHT;
+
+    /* 入口：沿跳躍路徑往上排，提示玩家可以跳上去 */
+    for (int i = 1; i <= 5; i++) {
+        float t = 0.08f * (float)i;
+        add_coin(g, x + g->speed * (t - 0.3f), GROUND_Y - PLAYER_STAND_H / 2.0f - jump_height(t));
+    }
+
+    /* 上層 */
+    float length = g->speed * ROAD_ENTRY_SECONDS;
+    for (int n = rng_range(g, ROAD_OBSTACLES_MIN, ROAD_OBSTACLES_MAX); n > 0; n--) {
+        float speed = speed_after(g, length);
+        Obstacle o = make_obstacle(g, x + length, top, speed);
+        float gap = random_gap(g, speed);
+        add_obstacle(g, &o);
+        spawn_coins(g, &o, gap, speed, ROAD_COIN_CHANCE);
+        length += o.w + gap;
+    }
+    *road = (Road){ true, x, top, length };
+
+    /* 下層：最後一個要離出口夠遠 */
+    float at = random_gap(g, g->speed);
+    while (at + HANGING_W + speed_after(g, at) * GAP_SECONDS < length) {
+        float speed = speed_after(g, at);
+        Obstacle o = make_hanging(x + at);
+        float gap = random_gap(g, speed);
+        add_obstacle(g, &o);
+        if (at + o.w + gap < length) spawn_coins(g, &o, gap, speed, COIN_GROUP_CHANCE);
+        at += o.w + gap;
+    }
+
+    g->spawn_distance += length + speed_after(g, length) * ROAD_EXIT_SECONDS;
+}
+
 static void spawn(GameState *g, float x)
 {
-    for (int i = 0; i < MAX_OBSTACLES; i++) {
-        if (g->obstacles[i].active) continue;
-
-        Obstacle o = make_obstacle(g, x);
-        float gap = g->speed * GAP_SECONDS * (1.0f + rng_float(g) * (GAP_RANDOM_MAX - 1.0f));
-        g->obstacles[i] = o;
-        g->spawn_distance += o.w + gap;
-        spawn_coins(g, &o, gap);
-        return;
+    if (g->score >= ROAD_MIN_METERS && rng_float(g) < ROAD_CHANCE) {
+        for (int i = 0; i < MAX_ROADS; i++) {
+            if (!g->roads[i].active) {
+                spawn_road(g, &g->roads[i], x);
+                return;
+            }
+        }
     }
+    spawn_single(g, x);
 }
 
 /* ---------- 遊戲中 ---------- */
+
+/* 腳底從 from_y 移到 to_y 時會踩到的道路，沒有則回傳 NULL。 */
+static const Road *road_landed_on(const GameState *g, float from_y, float to_y)
+{
+    for (int i = 0; i < MAX_ROADS; i++) {
+        const Road *r = &g->roads[i];
+        if (r->active && r->x < PLAYER_X + PLAYER_STAND_W && r->x + r->w > PLAYER_X &&
+            from_y <= r->y && to_y >= r->y) return r;
+    }
+    return NULL;
+}
+
+static void land(GameState *g, float y)
+{
+    g->player.y = y;
+    g->player.vy = 0.0f;
+    g->player.on_ground = true;
+    g->events |= EVENT_LAND;
+}
 
 static void update_player(GameState *g, const GameInput *in, float dt)
 {
@@ -187,18 +290,18 @@ static void update_player(GameState *g, const GameInput *in, float dt)
         p->vy = -JUMP_SPEED;
         p->on_ground = false;
         g->events |= EVENT_JUMP;
+    } else if (p->on_ground && p->y < GROUND_Y && !road_landed_on(g, p->y, p->y)) {
+        p->on_ground = false;   /* 走到道路盡頭，開始落下 */
     }
 
     if (!p->on_ground) {
+        float from_y = p->y;
         if (in->duck_held && p->vy < FAST_FALL_SPEED) p->vy = FAST_FALL_SPEED;
         p->y += p->vy * dt + 0.5f * GRAVITY * dt * dt;
         p->vy += GRAVITY * dt;
-        if (p->y >= GROUND_Y) {
-            p->y = GROUND_Y;
-            p->vy = 0.0f;
-            p->on_ground = true;
-            g->events |= EVENT_LAND;
-        }
+        const Road *road = road_landed_on(g, from_y, p->y);
+        if (road) land(g, road->y);
+        else if (p->y >= GROUND_Y) land(g, GROUND_Y);
     }
 
     p->ducking = p->on_ground && in->duck_held;
@@ -220,6 +323,11 @@ static void update_world(GameState *g, float dt)
         Obstacle *o = &g->obstacles[i];
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
+    }
+    for (int i = 0; i < MAX_ROADS; i++) {
+        Road *r = &g->roads[i];
+        r->x -= dx;
+        if (r->x + r->w < 0.0f) r->active = false;
     }
     for (int i = 0; i < MAX_COINS; i++) {
         Coin *c = &g->coins[i];
