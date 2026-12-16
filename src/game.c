@@ -262,15 +262,20 @@ static void spawn(GameState *g, float x)
 
 /* ---------- 遊戲中 ---------- */
 
-/* 腳底從 from_y 移到 to_y 時會踩到的道路，沒有則回傳 NULL。 */
-static const Road *road_landed_on(const GameState *g, float from_y, float to_y)
+/* 玩家目前水平位置上的道路，沒有則回傳 NULL。道路之間有間隔，最多只會有一段。 */
+static const Road *road_at_player(const GameState *g)
 {
     for (int i = 0; i < MAX_ROADS; i++) {
         const Road *r = &g->roads[i];
-        if (r->active && r->x < PLAYER_X + PLAYER_STAND_W && r->x + r->w > PLAYER_X &&
-            from_y <= r->y && to_y >= r->y) return r;
+        if (r->active && r->x < PLAYER_X + PLAYER_STAND_W && r->x + r->w > PLAYER_X) return r;
     }
     return NULL;
+}
+
+/* 在下層時，頭頂碰到道路底部時的腳底 Y 座標 */
+static float road_ceiling(const Road *r)
+{
+    return r->y + ROAD_THICKNESS + PLAYER_STAND_H;
 }
 
 static void land(GameState *g, float y)
@@ -281,15 +286,31 @@ static void land(GameState *g, float y)
     g->events |= EVENT_LAND;
 }
 
+/* 道路入口移到玩家身上時，若身體卡在路面的高度，就決定走上層或下層。 */
+static void enter_road(GameState *g)
+{
+    Player *p = &g->player;
+    const Road *r = road_at_player(g);
+    if (!r || p->y <= r->y || p->y >= road_ceiling(r)) return;
+
+    if (p->y <= GROUND_Y - ROAD_LEDGE) {
+        land(g, r->y);
+    } else {
+        p->y = road_ceiling(r);
+        if (p->vy < 0.0f) p->vy = 0.0f;
+    }
+}
+
 static void update_player(GameState *g, const GameInput *in, float dt)
 {
     Player *p = &g->player;
+    const Road *road = road_at_player(g);
 
     if (p->on_ground && in->jump_pressed) {
         p->vy = -JUMP_SPEED;
         p->on_ground = false;
         g->events |= EVENT_JUMP;
-    } else if (p->on_ground && p->y < GROUND_Y && !road_landed_on(g, p->y, p->y)) {
+    } else if (p->on_ground && p->y < GROUND_Y && !road) {
         p->on_ground = false;   /* 走到道路盡頭，開始落下 */
     }
 
@@ -298,9 +319,14 @@ static void update_player(GameState *g, const GameInput *in, float dt)
         if (in->duck_held && p->vy < FAST_FALL_SPEED) p->vy = FAST_FALL_SPEED;
         p->y += p->vy * dt + 0.5f * GRAVITY * dt * dt;
         p->vy += GRAVITY * dt;
-        const Road *road = road_landed_on(g, from_y, p->y);
-        if (road) land(g, road->y);
-        else if (p->y >= GROUND_Y) land(g, GROUND_Y);
+        if (road && from_y <= road->y && p->y >= road->y) {
+            land(g, road->y);
+        } else if (road && from_y >= road_ceiling(road) && p->y < road_ceiling(road)) {
+            p->y = road_ceiling(road);  /* 頂到頭 */
+            p->vy = 0.0f;
+        } else if (p->y >= GROUND_Y) {
+            land(g, GROUND_Y);
+        }
     }
 
     p->ducking = p->on_ground && in->duck_held;
@@ -347,6 +373,7 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
 
     update_player(g, in, dt);
     update_world(g, dt);
+    enter_road(g);
     collect_coins(g);
 
     if (g->invincible_time > 0.0f) {

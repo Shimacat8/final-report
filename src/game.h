@@ -73,7 +73,7 @@ typedef struct {
     float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
 } Obstacle;
 
-/* 上層道路。可從下方穿過，落下時才會踩住。 */
+/* 上層道路。實心，只能從入口跳上去，從下層往上跳會頂到底部。 */
 typedef struct {
     bool  active;
     float x, y, w;              /* 左端、路面高度、長度 */

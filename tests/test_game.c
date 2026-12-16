@@ -196,6 +196,18 @@ static void test_flyer_heights(void)
     CHECK(survives_flyer(FLYING_HIGH, NONE));
 }
 
+static bool inside_road(const GameState *g)
+{
+    Box p = game_player_box(g);
+    for (int i = 0; i < MAX_ROADS; i++) {
+        const Road *r = &g->roads[i];
+        /* 蹲下時較寬，但高度碰不到道路；浮點誤差留 0.01 px */
+        if (r->active && p.x < r->x + r->w && r->x < p.x + PLAYER_STAND_W &&
+            p.y + 0.01f < r->y + ROAD_THICKNESS && r->y + 0.01f < p.y + p.h) return true;
+    }
+    return false;
+}
+
 static void test_road(void)
 {
     float top = GROUND_Y - ROAD_HEIGHT;
@@ -207,9 +219,19 @@ static void test_road(void)
     steps(&g, NONE, 5);
     CHECK(g.player.y == GROUND_Y);              /* 不跳就留在下層 */
 
+    bool passed = false;
+    for (int i = 0; i < 120; i++) {
+        step(&g, JUMP);                         /* 在下層一直跳也上不去 */
+        if (inside_road(&g) || g.player.y <= top) passed = true;
+    }
+    CHECK(!passed);
+
+    g = new_run(1);                             /* 從入口跳上去 */
+    clear_world(&g);
+    g.roads[0] = (Road){ true, PLAYER_X + PLAYER_STAND_W + 90.0f, top, 900.0f };
     step(&g, JUMP);
     steps(&g, NONE, 40);
-    CHECK(g.player.on_ground && g.player.y == top);     /* 從下方穿過，落在路面 */
+    CHECK(g.player.on_ground && g.player.y == top);
     step(&g, DUCK);
     CHECK(g.player.ducking && g.player.y == top);
     step(&g, JUMP);
@@ -231,6 +253,49 @@ static void test_road(void)
     CHECK(standing.phase == PHASE_GAME_OVER);
     steps(&g, DUCK, 60);
     CHECK(g.phase == PHASE_PLAYING);
+}
+
+/* 以各種速度和時機在入口起跳：一定會乾淨地進入上層或下層 */
+static void test_road_entry_timing(void)
+{
+    int upper = 0, lower = 0, inside = 0;
+    for (float speed = SPEED_START; speed <= SPEED_MAX; speed += 60.0f) {
+        for (float lead = -20.0f; lead < speed * 0.8f; lead += 3.0f) {
+            GameState g = new_run(1);
+            clear_world(&g);
+            g.speed = speed;
+            g.roads[0] = (Road){ true, PLAYER_X + PLAYER_STAND_W + lead, GROUND_Y - ROAD_HEIGHT, 5000.0f };
+            step(&g, JUMP);
+            for (int i = 0; i < 90; i++) {
+                if (inside_road(&g)) inside++;
+                step(&g, NONE);
+            }
+            CHECK(g.player.on_ground);
+            if (g.player.y == GROUND_Y) lower++;
+            else upper++;
+        }
+    }
+    CHECK(inside == 0);
+    CHECK(upper > 0 && lower > 0);
+}
+
+/* 亂按一通，身體也不能和道路重疊 */
+static void test_never_inside_road(void)
+{
+    int inside = 0, upper = 0;
+    uint32_t r = 12345;
+    for (uint32_t seed = 1; seed <= 50; seed++) {
+        GameState g = new_run(seed);
+        g.invincible_time = 1e6f;
+        for (int i = 0; i < 60 * 180; i++) {
+            r = r * 1664525u + 1013904223u;
+            step(&g, (GameInput){ .jump_pressed = (r >> 16) % 12 == 0, .duck_held = (r >> 24) % 4 == 0 });
+            if (inside_road(&g)) inside++;
+            if (g.player.on_ground && g.player.y != GROUND_Y) upper++;
+        }
+    }
+    CHECK(inside == 0);
+    CHECK(upper > 0);
 }
 
 static void test_coins(void)
@@ -522,6 +587,8 @@ int main(void)
     test_collision_edges();
     test_flyer_heights();
     test_road();
+    test_road_entry_timing();
+    test_never_inside_road();
     test_coins();
     test_score_and_speed();
     test_pause();

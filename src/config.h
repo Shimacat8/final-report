@@ -58,6 +58,7 @@
 #define ROAD_CHANCE             0.25f   /* 每次生成時，出現道路而非一般障礙的機率 */
 #define ROAD_HEIGHT             110.0f  /* 路面離地高度，必須低於跳躍高度（約 145） */
 #define ROAD_THICKNESS          18.0f
+#define ROAD_LEDGE              70.0f   /* 碰到入口時，腳離地超過此高度就站上路面，否則進下層 */
 #define ROAD_OBSTACLES_MIN      2       /* 上層障礙組數 */
 #define ROAD_OBSTACLES_MAX      4
 #define ROAD_ENTRY_SECONDS      1.3f    /* 入口到上層第一組障礙 */
