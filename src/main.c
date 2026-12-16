@@ -9,6 +9,11 @@
 #include "game.h"
 #include "render.h"
 
+#ifdef _WIN32
+/* windows.h 與 raylib.h 的名稱會衝突，所以只宣告需要的這一個函式 */
+__declspec(dllimport) int __stdcall ImmDisableIME(unsigned long thread_id);
+#endif
+
 /* pressed 類用累加：這個畫面若沒有執行邏輯更新，按鍵要留到下一次。 */
 static void read_input(GameInput *in)
 {
@@ -38,6 +43,12 @@ int main(void)
 
     static GameState game;
     game_init(&game, (uint32_t)time(NULL));
+
+#ifdef _WIN32
+    /* 中文輸入法會攔下空白鍵與字母鍵，遊戲不需要打字，所以停用（只影響本程式）。
+       必須在建立視窗之前呼叫。 */
+    ImmDisableIME(0);
+#endif
 
     if (!render_init()) {
         fprintf(stderr, "Failed to open window\n");
