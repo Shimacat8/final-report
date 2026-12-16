@@ -216,11 +216,10 @@ static void spawn_road(GameState *g, Road *road, float x)
 {
     float top = GROUND_Y - ROAD_HEIGHT;
 
-    /* 入口：沿跳躍路徑往上排，提示玩家可以跳上去 */
-    for (int i = 1; i <= 5; i++) {
-        float t = 0.08f * (float)i;
-        add_coin(g, x + g->speed * (t - 0.3f), GROUND_Y - PLAYER_STAND_H / 2.0f - jump_height(t));
-    }
+    /* 金幣：只有上層、只有下層、兩層都有，機率相同 */
+    int   reward = rng_range(g, 0, 2);
+    float upper_chance = reward != 1 ? 1.0f : 0.0f;
+    float lower_chance = reward != 0 ? 1.0f : 0.0f;
 
     /* 上層 */
     float length = g->speed * ROAD_ENTRY_SECONDS;
@@ -229,7 +228,7 @@ static void spawn_road(GameState *g, Road *road, float x)
         Obstacle o = make_obstacle(g, x + length, top, speed);
         float gap = random_gap(g, speed);
         add_obstacle(g, &o);
-        spawn_coins(g, &o, gap, speed, ROAD_COIN_CHANCE);
+        spawn_coins(g, &o, gap, speed, upper_chance);
         length += o.w + gap;
     }
     *road = (Road){ true, x, top, length };
@@ -241,7 +240,7 @@ static void spawn_road(GameState *g, Road *road, float x)
         Obstacle o = make_hanging(x + at);
         float gap = random_gap(g, speed);
         add_obstacle(g, &o);
-        if (at + o.w + gap < length) spawn_coins(g, &o, gap, speed, COIN_GROUP_CHANCE);
+        if (at + o.w + gap < length) spawn_coins(g, &o, gap, speed, lower_chance);
         at += o.w + gap;
     }
 

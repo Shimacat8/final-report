@@ -372,10 +372,21 @@ static bool fits_roads(const GameState *g, const Obstacle *o)
     return o->floor_y == GROUND_Y && o->type != OBSTACLE_HANGING;
 }
 
+/* 道路生成的那一步新增了哪幾層的金幣：1 上層，2 下層，3 兩層都有，0 沒有 */
+static int road_coin_layers(const GameState *before, const GameState *after)
+{
+    int layers = 0;
+    for (int i = 0; i < MAX_COINS; i++) {
+        if (!after->coins[i].active || before->coins[i].active) continue;
+        layers |= after->coins[i].y < GROUND_Y - ROAD_HEIGHT ? 1 : 2;
+    }
+    return layers;
+}
+
 static void test_spawn_rules(void)
 {
     int spawned = 0, roads = 0, bad_width = 0, bad_coin = 0, bad_road = 0;
-    int max_coins = 0, max_obstacles = 0, by_type[4] = {0};
+    int max_coins = 0, max_obstacles = 0, by_type[4] = {0}, by_layers[4] = {0};
     float smallest_gap = 1e9f, road_seconds = 0.0f, seconds = 0.0f;
 
     for (uint32_t seed = 1; spawned < 10000; seed++) {
@@ -392,6 +403,7 @@ static void test_spawn_rules(void)
             for (int n = 0; n < MAX_ROADS; n++) {
                 if (!g.roads[n].active || before.roads[n].active) continue;
                 roads++;
+                by_layers[road_coin_layers(&before, &g)]++;
                 road_seconds += g.roads[n].w / g.speed;
             }
             for (int n = 0; n < MAX_OBSTACLES; n++) {
@@ -421,11 +433,14 @@ static void test_spawn_rules(void)
     CHECK(max_coins < MAX_COINS);               /* 陣列夠大，不會漏生 */
     CHECK(max_obstacles < MAX_OBSTACLES);
     CHECK(roads > 0);
+    CHECK(by_layers[0] == 0);                   /* 每段道路至少一層有金幣 */
+    for (int i = 1; i < 4; i++) CHECK(by_layers[i] > roads / 4);    /* 三種情況約各佔三分之一 */
     for (int i = 0; i < 4; i++) CHECK(by_type[i] > 0);
     printf("spawn: %d obstacles (small %d, large %d, flying %d, hanging %d), smallest gap %.2f s\n",
            spawned, by_type[0], by_type[1], by_type[2], by_type[3], smallest_gap);
     printf("spawn: at most %d obstacles and %d coins at once; %d roads, one per %.0f s, %.1f s long\n",
            max_obstacles, max_coins, roads, seconds / (float)roads, road_seconds / (float)roads);
+    printf("spawn: road coins: upper only %d, lower only %d, both %d\n", by_layers[1], by_layers[2], by_layers[3]);
 }
 
 /* ---------- 自動玩家：能一直活著，代表每組障礙都躲得過 ---------- */
@@ -472,7 +487,6 @@ static GameInput bot(const GameState *g, Route route)
 static void test_bot_survives(void)
 {
     static const char *names[ROUTE_COUNT] = { "lower", "upper", "mixed" };
-    float coins_per_minute[ROUTE_COUNT];
 
     for (Route route = 0; route < ROUTE_COUNT; route++) {
         int deaths = 0, coins = 0, upper_ticks = 0, ticks = 0;
@@ -490,13 +504,11 @@ static void test_bot_survives(void)
             }
             coins += g.run_coins;
         }
-        coins_per_minute[route] = (float)coins / ((float)ticks * TICK / 60.0f);
         CHECK(deaths == 0);
         CHECK((upper_ticks > 0) == (route != ROUTE_LOWER));
         printf("bot %s: 100 runs of 180 s, %d deaths, %.0f coins per minute, %.0f%% of time on upper road\n",
-               names[route], deaths, coins_per_minute[route], 100.0f * (float)upper_ticks / (float)ticks);
+               names[route], deaths, (float)coins / ((float)ticks * TICK / 60.0f), 100.0f * (float)upper_ticks / (float)ticks);
     }
-    CHECK(coins_per_minute[ROUTE_UPPER] > coins_per_minute[ROUTE_LOWER]);   /* 上層獎勵較多 */
 }
 
 int main(void)
