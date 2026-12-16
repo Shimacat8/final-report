@@ -76,6 +76,13 @@ Box game_player_box(const GameState *g)
     return (Box){ PLAYER_X, g->player.y - h, w, h };
 }
 
+Box game_obstacle_box(const Obstacle *o)
+{
+    float h = o->h * (1.0f - o->hidden);
+    float y = o->type == OBSTACLE_TRAP_BELOW ? o->y + o->h - h : o->y;
+    return (Box){ o->x, y, o->w, h };
+}
+
 static bool hits_obstacle(const GameState *g)
 {
     Box p = game_player_box(g);
@@ -86,7 +93,7 @@ static bool hits_obstacle(const GameState *g)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && overlaps(p, (Box){ o->x, o->y, o->w, o->h })) return true;
+        if (o->active && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
     }
     return false;
 }
@@ -217,6 +224,43 @@ static void add_coin(GameState *g, float x, float y)
     }
 }
 
+typedef struct {
+    float w;            /* 整串總寬 */
+    float step;         /* 相鄰兩個左端的距離 */
+    int   count;
+    bool  spaced;       /* 空隙型，中間可以站起來 */
+} Run;
+
+/* 加入障礙。只能蹲的會隨機連續出現 1 到 DUCK_RUN_MAX 個，總寬不超過 max_w。
+ * 空隙型的中間要放金幣，所以 allow_coins 為 false 時只用緊密型。 */
+static Run add_obstacle_run(GameState *g, const Obstacle *o, float speed, float max_w, bool allow_coins)
+{
+    Run run = { .w = o->w, .step = 0.0f, .count = 1 };
+
+    if (o->type == OBSTACLE_HANGING || o->type == OBSTACLE_TRAP_ABOVE) {
+        run.count = rng_range(g, 1, DUCK_RUN_MAX);
+        run.spaced = allow_coins && rng_float(g) < DUCK_RUN_SPACED_CHANCE;
+        run.step = o->w + (run.spaced ? PLAYER_STAND_W + speed * DUCK_RUN_STAND_SECONDS
+                                      : speed * DUCK_RUN_TIGHT_SECONDS);
+        while (run.count > 1 && run.step * (float)(run.count - 1) + o->w > max_w) run.count--;
+        run.w = run.step * (float)(run.count - 1) + o->w;
+    }
+
+    for (int i = 0; i < run.count; i++) {
+        Obstacle next = *o;
+        next.x += run.step * (float)i;
+        add_obstacle(g, &next);
+
+        /* 陷阱的金幣由 spawn_trap 排成連續的軌跡 */
+        if (run.spaced && i > 0 && o->type == OBSTACLE_HANGING) {
+            float center = next.x - (run.step - o->w) / 2.0f;
+            add_coin(g, center - STAND_COIN_SPACING / 2.0f, o->floor_y - STAND_COIN_HEIGHT);
+            add_coin(g, center + STAND_COIN_SPACING / 2.0f, o->floor_y - STAND_COIN_HEIGHT);
+        }
+    }
+    return run;
+}
+
 /* 起跳 t 秒後離起跳路面的高度 */
 static float jump_height(float t)
 {
@@ -249,9 +293,51 @@ static void spawn_single(GameState *g, float x)
 {
     Obstacle o = make_obstacle(g, x, GROUND_Y, g->speed);
     float gap = random_gap(g, g->speed);
-    add_obstacle(g, &o);
-    if (rng_float(g) < COIN_GROUP_CHANCE) spawn_coins(g, x, o.w, GROUND_Y, is_jumped_over(&o), gap, g->speed);
-    g->spawn_distance += o.w + gap;
+    float w = add_obstacle_run(g, &o, g->speed, 2.0f * LOGIC_WIDTH, true).w;
+    if (rng_float(g) < COIN_GROUP_CHANCE) spawn_coins(g, x, w, GROUND_Y, is_jumped_over(&o), gap, g->speed);
+    g->spawn_distance += w + gap;
+}
+
+/* 陷阱與預告的金幣：拱形代表跳，中間往下凹代表蹲 */
+static void spawn_trap(GameState *g, float x)
+{
+    bool  below = rng_range(g, 0, 1) == 0;
+    float speed = g->speed;
+    Obstacle o = {
+        .active = true, .type = below ? OBSTACLE_TRAP_BELOW : OBSTACLE_TRAP_ABOVE, .count = 1,
+        .x = x, .y = below ? GROUND_Y - TRAP_H : 0.0f,
+        .w = TRAP_W, .h = below ? TRAP_H : GROUND_Y - FLYING_MID,
+        .hidden = 1.0f, .floor_y = GROUND_Y,
+    };
+    Run   run = add_obstacle_run(g, &o, speed, 2.0f * LOGIC_WIDTH, true);
+    float w = run.w;
+
+    /* 從第一個陷阱前方排到最後一個後方 */
+    float first = x + TRAP_W / 2.0f, last = x + w - TRAP_W / 2.0f;
+    float lead = speed * TRAP_COIN_SECONDS * (float)(TRAP_COINS / 2);
+    int   count = TRAP_COINS + (int)((last - first) / (speed * TRAP_COIN_SECONDS) + 0.5f);
+    float spacing = (last - first + 2.0f * lead) / (float)(count - 1);
+
+    for (int i = 0; i < count; i++) {
+        float cx = first - lead + spacing * (float)i;
+        float height;
+        if (below) {
+            height = PLAYER_STAND_H / 2.0f + jump_height(JUMP_SPEED / GRAVITY + (cx - first) / speed);
+        } else {
+            float outside = cx < first ? first - cx : cx > last ? cx - last : 0.0f;
+            float steps_up = outside / spacing - 1.0f;
+            height = PLAYER_DUCK_H / 2.0f + (steps_up > 0.0f ? 13.0f * steps_up : 0.0f);
+
+            /* 空隙型：軌跡在空隙中間升高，提示可以站起來 */
+            for (int n = 1; run.spaced && n < run.count; n++) {
+                float middle = first + run.step * ((float)n - 0.5f);
+                float half = (run.step - TRAP_W) / 4.0f;
+                if (cx > middle - half && cx < middle + half) height = STAND_COIN_HEIGHT;
+            }
+        }
+        add_coin(g, cx, GROUND_Y - height);
+    }
+    g->spawn_distance += w + random_gap(g, speed);
 }
 
 static void add_road(GameState *g, float x, float w)
@@ -291,8 +377,7 @@ static float spawn_upper_lane(GameState *g, float x, bool coins, Hole *holes, in
             holes_left--;
         } else {
             Obstacle o = make_obstacle(g, x + at, top, speed);
-            add_obstacle(g, &o);
-            w = o.w;
+            w = add_obstacle_run(g, &o, speed, 2.0f * LOGIC_WIDTH, coins).w;
             can_arc = is_jumped_over(&o);
             obstacles_left--;
         }
@@ -316,6 +401,12 @@ static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
         float speed = speed_after(g, at);
         if (at + HANGING_W + speed * GAP_SECONDS >= length) return;
 
+        /* 連續的吊掛障礙要在同一段路面底下 */
+        float max_w = length - speed * GAP_SECONDS - at;
+        for (int i = 0; i < hole_count; i++) {
+            if (holes[i].start > at && holes[i].start - at < max_w) max_w = holes[i].start - at;
+        }
+
         bool allow_spike = true;
         for (int i = 0; i < hole_count; i++) {
             float before_hole = holes[i].start - (at + SPIKE_W);
@@ -323,9 +414,9 @@ static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
         }
         Obstacle o = make_lower_obstacle(g, x + at, allow_spike);
         float gap = random_gap(g, speed);
-        add_obstacle(g, &o);
-        if (coins && at + o.w + gap < length) spawn_coins(g, o.x, o.w, GROUND_Y, false, gap, speed);
-        at += o.w + gap;
+        float w = add_obstacle_run(g, &o, speed, max_w, coins).w;
+        if (coins && at + w + gap < length) spawn_coins(g, o.x, w, GROUND_Y, false, gap, speed);
+        at += w + gap;
     }
 }
 
@@ -349,6 +440,8 @@ static void spawn(GameState *g, float x)
 
     if (g->score >= ROAD_MIN_METERS && free_sections > ROAD_HOLES_MAX && rng_float(g) < ROAD_CHANCE) {
         spawn_road(g, x);
+    } else if (g->score >= TRAP_MIN_METERS && rng_float(g) < TRAP_CHANCE) {
+        spawn_trap(g, x);
     } else {
         spawn_single(g, x);
     }
@@ -442,6 +535,10 @@ static void update_world(GameState *g, float dt)
         Obstacle *o = &g->obstacles[i];
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
+        if (o->hidden > 0.0f && o->x - (PLAYER_X + PLAYER_STAND_W) <= g->speed * TRAP_REVEAL_SECONDS) {
+            o->hidden -= dt / TRAP_THRUST_SECONDS;
+            if (o->hidden < 0.0f) o->hidden = 0.0f;
+        }
     }
     for (int i = 0; i < MAX_ROADS; i++) {
         Road *r = &g->roads[i];

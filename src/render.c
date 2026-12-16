@@ -46,6 +46,35 @@ static void draw_wallet(const GameState *g)
     DrawText(TextFormat("%d", g->progress.coins), 52, 24, 20, INK);
 }
 
+/* 一排尖刺。tip_y 是尖端，base_y 是底部，尖端可朝上或朝下。 */
+static void draw_teeth(float x, float w, int count, float tip_y, float base_y, Color color)
+{
+    float tooth = w / (float)count;
+    for (int n = 0; n < count; n++) {
+        Vector2 left  = { x + tooth * (float)n, base_y };
+        Vector2 right = { left.x + tooth, base_y };
+        Vector2 tip   = { left.x + tooth / 2.0f, tip_y };
+        /* raylib 的三角形頂點要逆時針 */
+        if (tip_y < base_y) DrawTriangle(tip, left, right, color);
+        else DrawTriangle(tip, right, left, color);
+    }
+}
+
+static void draw_trap(const Obstacle *o)
+{
+    const float teeth = 40.0f;
+    if (o->hidden >= 1.0f) return;
+
+    Box b = game_obstacle_box(o);
+    if (o->type == OBSTACLE_TRAP_BELOW) {
+        draw_teeth(b.x, b.w, 3, b.y, b.y + b.h, FLYER);
+    } else {
+        float base = b.y + b.h - teeth;
+        if (base > 0.0f) DrawRectangleRec((Rectangle){ b.x, 0.0f, b.w, base }, ACCENT);
+        draw_teeth(b.x, b.w, 3, b.y + b.h, base, ACCENT);
+    }
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[] = {
@@ -81,13 +110,12 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
+        if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
+            draw_trap(o);
+            continue;
+        }
         if (o->type == OBSTACLE_SPIKE) {
-            float half = o->w / 2.0f, bottom = o->y + o->h;
-            for (int n = 0; n < 2; n++) {
-                float left = o->x + half * (float)n;
-                DrawTriangle((Vector2){ left + half / 2.0f, o->y }, (Vector2){ left, bottom },
-                             (Vector2){ left + half, bottom }, colors[o->type]);
-            }
+            draw_teeth(o->x, o->w, 2, o->y, o->y + o->h, FLYER);
             continue;
         }
         bool  mid = o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;

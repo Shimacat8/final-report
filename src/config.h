@@ -34,7 +34,7 @@
 #define RESTART_DELAY       0.3f    /* 結束後多久才接受按鍵，提示文字也在此時出現 */
 
 /* 障礙 */
-#define MAX_OBSTACLES           32
+#define MAX_OBSTACLES           48
 #define SMALL_W                 24.0f
 #define SMALL_H                 48.0f
 #define LARGE_W                 36.0f
@@ -48,6 +48,13 @@
 #define FLYING_MID              36.0f   /* 可蹲可跳 */
 /* 吊掛障礙：底部離地 FLYING_MID，只能蹲下。一般地面與上層的從畫面頂端垂下，跳不過去 */
 #define HANGING_W               40.0f
+/* 只能蹲的障礙可連續出現，玩家要一直蹲著通過 */
+#define DUCK_RUN_MAX            3       /* 一串 1 到幾個 */
+#define DUCK_RUN_SPACED_CHANCE  0.5f    /* 空隙型的機率，其餘為緊密型 */
+#define DUCK_RUN_TIGHT_SECONDS  0.1f    /* 緊密型的間隔 */
+#define DUCK_RUN_STAND_SECONDS  0.45f   /* 空隙型：間隔 = 玩家寬度 + 速度 × 此秒數，夠站起來再蹲下 */
+#define STAND_COIN_HEIGHT       44.0f   /* 空隙中金幣的離地高度，蹲著碰不到 */
+#define STAND_COIN_SPACING      30.0f
 /* 尖刺：只出現在道路下層，夠矮，頂到頭也跳得過 */
 #define SPIKE_W                 24.0f
 #define SPIKE_H                 16.0f
@@ -56,9 +63,18 @@
 #define BAR_W                   20.0f
 #define BAR_H                   6.0f
 #define BAR_BOTTOM              30.0f   /* 底部離地高度 */
+/* 大尖刺陷阱：只出現在一般地面，先用金幣軌跡預告，靠近才從地下或上方刺出 */
+#define TRAP_MIN_METERS         200
+#define TRAP_CHANCE             0.15f
+#define TRAP_W                  60.0f
+#define TRAP_H                  80.0f   /* 從地下刺出的高度 */
+#define TRAP_REVEAL_SECONDS     0.6f    /* 抵達前多久開始刺出，要早於起跳時機（約 0.32 秒） */
+#define TRAP_THRUST_SECONDS     0.15f   /* 刺出動畫的長度 */
+#define TRAP_COINS              7       /* 預告用的金幣數，連續出現時會依長度增加 */
+#define TRAP_COIN_SECONDS       0.08f   /* 相鄰金幣相隔幾秒的路程 */
 #define FIRST_SPAWN_DISTANCE    200.0f  /* 開局多留的空地 */
-#define GAP_SECONDS             0.9f    /* 最小間距 = 速度 × 此秒數 */
-#define GAP_RANDOM_MAX          1.6f    /* 實際間距最多為最小值的幾倍 */
+#define GAP_SECONDS             0.82f   /* 最小間距 = 速度 × 此秒數 */
+#define GAP_RANDOM_MAX          1.5f    /* 實際間距最多為最小值的幾倍 */
 
 /* 上層道路：兩層都有要跳和要蹲的障礙，金幣隨機出現在其中一層或兩層 */
 #define MAX_ROADS               8       /* 路面段數，有洞的道路會分成多段 */

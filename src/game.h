@@ -63,13 +63,23 @@ typedef struct {
     bool  ducking;
 } Player;
 
-typedef enum { OBSTACLE_SMALL, OBSTACLE_LARGE, OBSTACLE_FLYING, OBSTACLE_HANGING, OBSTACLE_SPIKE, OBSTACLE_BAR } ObstacleType;
+typedef enum {
+    OBSTACLE_SMALL,
+    OBSTACLE_LARGE,
+    OBSTACLE_FLYING,
+    OBSTACLE_HANGING,
+    OBSTACLE_SPIKE,
+    OBSTACLE_BAR,
+    OBSTACLE_TRAP_BELOW,        /* 從地下刺出，要跳 */
+    OBSTACLE_TRAP_ABOVE         /* 從上方刺出，要蹲 */
+} ObstacleType;
 
 typedef struct {
     bool         active;
     ObstacleType type;
     int          count;         /* 一組有幾個 */
     float        x, y, w, h;    /* 整組的左上角與大小 */
+    float        hidden;        /* 陷阱用：1 完全藏著，0 完全刺出；其他障礙固定為 0 */
     float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
 } Obstacle;
 
@@ -127,5 +137,8 @@ unsigned game_take_events(GameState *g);
 
 /* 玩家外觀的範圍，隨站立或蹲下改變。碰撞框會再內縮 HITBOX_INSET。 */
 Box game_player_box(const GameState *g);
+
+/* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
+Box game_obstacle_box(const Obstacle *o);
 
 #endif
