@@ -193,7 +193,6 @@ static void test_flyer_heights(void)
     CHECK(!survives_flyer(FLYING_LOW, DUCK));
     CHECK(!survives_flyer(FLYING_MID, NONE));
     CHECK(survives_flyer(FLYING_MID, DUCK));
-    CHECK(survives_flyer(FLYING_HIGH, NONE));
 }
 
 static bool inside_road(const GameState *g)
@@ -277,6 +276,141 @@ static void test_road_entry_timing(void)
     }
     CHECK(inside == 0);
     CHECK(upper > 0 && lower > 0);
+}
+
+/* 在障礙前各種距離起跳，回傳能通過的時間範圍（秒） */
+static float jump_window(const Obstacle *o, bool under_road, float speed)
+{
+    int ok = 0;
+    for (float lead = -10.0f; lead < speed; lead += 1.0f) {
+        GameState g = new_run(1);
+        clear_world(&g);
+        g.speed = speed;
+        if (under_road) g.roads[0] = (Road){ true, 0.0f, GROUND_Y - ROAD_HEIGHT, 5000.0f };
+        g.obstacles[0] = *o;
+        g.obstacles[0].x = PLAYER_X + PLAYER_STAND_W + lead;
+        step(&g, JUMP);
+        while (g.phase == PHASE_PLAYING && g.obstacles[0].active) step(&g, NONE);
+        if (g.phase == PHASE_PLAYING) ok++;
+    }
+    return (float)ok / speed;
+}
+
+static bool survives(const Obstacle *o, GameInput in)
+{
+    GameState g = new_run(1);
+    clear_world(&g);
+    g.obstacles[0] = *o;
+    g.obstacles[0].x = PLAYER_X + 100.0f;
+    steps(&g, in, 60);
+    return g.phase == PHASE_PLAYING;
+}
+
+static void test_actions(void)
+{
+    Obstacle pillar = { .active = true, .type = OBSTACLE_HANGING, .count = 1,
+                        .y = 0.0f, .w = HANGING_W, .h = GROUND_Y - FLYING_MID };
+    Obstacle spike  = { .active = true, .type = OBSTACLE_SPIKE, .count = 1,
+                        .y = GROUND_Y - SPIKE_H, .w = SPIKE_W, .h = SPIKE_H };
+    CHECK(survives(&pillar, DUCK) && !survives(&pillar, NONE));
+    CHECK(!survives(&spike, DUCK) && !survives(&spike, NONE));
+
+    Obstacle flyer = { .active = true, .type = OBSTACLE_FLYING, .count = 1,
+                       .y = GROUND_Y - FLYING_MID - FLYING_H, .w = FLYING_W, .h = FLYING_H };
+    Obstacle bar   = { .active = true, .type = OBSTACLE_BAR, .count = 1,
+                       .y = GROUND_Y - BAR_BOTTOM - BAR_H, .w = BAR_W, .h = BAR_H };
+    CHECK(survives(&flyer, DUCK) && !survives(&flyer, NONE));
+    CHECK(survives(&bar, DUCK) && !survives(&bar, NONE));
+
+    float tightest = 1e9f, tightest_bar = 1e9f;
+    for (float speed = SPEED_START; speed <= SPEED_MAX; speed += 60.0f) {
+        /* 落地後會站著撞上，所以任何時機起跳都不能通過 */
+        CHECK(jump_window(&pillar, false, speed) == 0.0f);
+        tightest = fminf(tightest, jump_window(&spike, true, speed));
+        CHECK(jump_window(&flyer, false, speed) > 0.1f);
+        tightest_bar = fminf(tightest_bar, jump_window(&bar, true, speed));
+    }
+    CHECK(tightest > 0.08f);
+    CHECK(tightest_bar > 0.04f);                /* 跳較難，但也可以蹲 */
+    printf("jump window: spike at least %.2f s, bar at least %.2f s\n", tightest, tightest_bar);
+}
+
+static bool is_trap(const Obstacle *o)
+{
+    return o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE;
+}
+
+/* 陷阱：各種速度下都先藏著，並在必須起跳之前完全刺出 */
+static void test_traps(void)
+{
+    Obstacle below = { .active = true, .type = OBSTACLE_TRAP_BELOW, .count = 1, .hidden = 1.0f,
+                       .y = GROUND_Y - TRAP_H, .w = TRAP_W, .h = TRAP_H };
+    Obstacle above = { .active = true, .type = OBSTACLE_TRAP_ABOVE, .count = 1, .hidden = 1.0f,
+                       .y = 0.0f, .w = TRAP_W, .h = GROUND_Y - FLYING_MID };
+
+    Obstacle below_out = below, above_out = above;      /* 已完全刺出，玩家遇到時的樣子 */
+    below_out.hidden = above_out.hidden = 0.0f;
+
+    for (float speed = SPEED_START; speed <= SPEED_MAX; speed += 60.0f) {
+        GameState g = new_run(1);
+        clear_world(&g);
+        g.speed = speed;
+        g.obstacles[0] = below;
+        g.obstacles[0].x = PLAYER_X + PLAYER_STAND_W + speed * 1.0f;
+        float shown_at = 0.0f, done_at = 0.0f;
+        while (g.phase == PHASE_PLAYING) {
+            step(&g, NONE);
+            float seconds = (g.obstacles[0].x - (PLAYER_X + PLAYER_STAND_W)) / g.speed;
+            if (shown_at == 0.0f && g.obstacles[0].hidden < 1.0f) shown_at = seconds;
+            if (done_at == 0.0f && g.obstacles[0].hidden == 0.0f) done_at = seconds;
+        }
+        CHECK(shown_at > 0.5f && shown_at <= TRAP_REVEAL_SECONDS);
+        CHECK(done_at > JUMP_SPEED / GRAVITY + 0.05f);
+        CHECK(jump_window(&below_out, false, speed) > 0.1f);
+        CHECK(jump_window(&above_out, false, speed) == 0.0f);
+    }
+
+    GameState g = new_run(1);                   /* 藏著的時候碰不到 */
+    clear_world(&g);
+    g.obstacles[0] = below;
+    g.obstacles[0].x = PLAYER_X;
+    CHECK(game_obstacle_box(&g.obstacles[0]).h == 0.0f);
+
+    g.obstacles[0] = above;                     /* 從上方刺出的要蹲 */
+    g.obstacles[0].x = PLAYER_X + 400.0f;
+    GameState standing = g;
+    steps(&g, DUCK, 90);
+    steps(&standing, NONE, 90);
+    CHECK(g.phase == PHASE_PLAYING && standing.phase == PHASE_GAME_OVER);
+}
+
+/* 空隙型：一直蹲著能過但吃不到金幣；在空隙站起來能吃到，也來得及再蹲下 */
+static void test_duck_run_gap(void)
+{
+    for (float speed = SPEED_START; speed <= SPEED_MAX; speed += 60.0f) {
+        float gap = PLAYER_STAND_W + speed * DUCK_RUN_STAND_SECONDS;
+        GameState start = new_run(1);
+        put_obstacle(&start, PLAYER_X + 300.0f, 0.0f, HANGING_W, GROUND_Y - FLYING_MID);
+        start.speed = speed;
+        start.obstacles[1] = start.obstacles[0];
+        start.obstacles[1].x += HANGING_W + gap;
+        float middle = start.obstacles[1].x - gap / 2.0f;
+        start.coins[0] = (Coin){ true, middle - STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
+        start.coins[1] = (Coin){ true, middle + STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
+
+        GameState g = start;
+        while (g.phase == PHASE_PLAYING && g.obstacles[1].active) step(&g, DUCK);
+        CHECK(g.phase == PHASE_PLAYING && g.run_coins == 0);
+
+        g = start;                              /* 前後各留 0.1 秒，比較像真人 */
+        while (g.phase == PHASE_PLAYING && g.obstacles[1].active) {
+            float margin = 0.1f * g.speed;
+            bool clear = g.obstacles[0].x + HANGING_W + margin < PLAYER_X &&
+                         g.obstacles[1].x - margin > PLAYER_X + PLAYER_STAND_W;
+            step(&g, clear ? NONE : DUCK);
+        }
+        CHECK(g.phase == PHASE_PLAYING && g.run_coins == 2);
+    }
 }
 
 /* 洞：不跳會乾淨地掉到下層，跳過去會留在上層，下層也能從洞跳上來 */
@@ -438,7 +572,25 @@ static bool coin_touches_obstacle(const GameState *g)
     return false;
 }
 
-/* 同一層相鄰障礙的最小間距，以目前速度換算成秒。
+static bool is_duck_only(const Obstacle *o)
+{
+    return o->type == OBSTACLE_HANGING || o->type == OBSTACLE_TRAP_ABOVE;
+}
+
+/* 一串連續蹲下障礙中，與前一個的間隔秒數；不屬於任何一串或是第一個則回傳 0 */
+static float run_gap_seconds(const GameState *g, const Obstacle *o)
+{
+    if (!is_duck_only(o)) return 0.0f;
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        const Obstacle *b = &g->obstacles[i];
+        float gap = o->x - (b->x + b->w);
+        if (b->active && b->type == o->type && b->floor_y == o->floor_y &&
+            gap > 0.0f && gap < g->speed * 0.65f) return gap / g->speed;
+    }
+    return 0.0f;
+}
+
+/* 同一層相鄰障礙的最小間距（兩個都只能蹲的不算，一直蹲著就能過），以目前速度換算成秒。
  * 越早生成的障礙是以較慢的速度計算間距，所以會略小於 GAP_SECONDS。 */
 static float smallest_gap_seconds(const GameState *g)
 {
@@ -447,6 +599,7 @@ static float smallest_gap_seconds(const GameState *g)
         for (int j = 0; j < MAX_OBSTACLES; j++) {
             const Obstacle *a = &g->obstacles[i], *b = &g->obstacles[j];
             if (i == j || !a->active || !b->active || a->floor_y != b->floor_y || b->x < a->x) continue;
+            if (is_duck_only(a) && is_duck_only(b)) continue;
             smallest = fminf(smallest, (b->x - (a->x + a->w)) / g->speed);
         }
     }
@@ -455,13 +608,14 @@ static float smallest_gap_seconds(const GameState *g)
 
 static bool can_clear(const GameState *g, const Obstacle *o)
 {
-    if (o->y + o->h <= o->floor_y - FLYING_MID) return true;    /* 蹲下或直接走過 */
+    if (o->y + o->h <= o->floor_y - BAR_BOTTOM) return true;    /* 蹲下或直接走過 */
+    if (o->type == OBSTACLE_SPIKE) return true;                 /* 見 test_actions */
     float above = 2.0f * sqrtf(2.0f * (JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY)
                                        - (o->floor_y - o->y)) / GRAVITY);
     return o->w + PLAYER_STAND_W < g->speed * above;
 }
 
-/* 道路範圍內：上層障礙不超出路面，下層只能有吊掛障礙。 */
+/* 道路範圍內：上層障礙不超出路面，下層只能有吊掛障礙、尖刺和橫桿；後兩種只在下層。 */
 static bool fits_roads(const GameState *g, const Obstacle *o)
 {
     for (int i = 0; i < MAX_ROADS; i++) {
@@ -471,9 +625,11 @@ static bool fits_roads(const GameState *g, const Obstacle *o)
         float margin = 0.75f * g->speed;
         bool  upper = o->floor_y == r->y;
         bool  inside = o->x - r->x > margin && o->x + o->w + (upper ? margin : 0.0f) < r->x + r->w;
-        return inside && (upper || o->type == OBSTACLE_HANGING);
+        bool lower_type = o->type == OBSTACLE_SPIKE || o->type == OBSTACLE_BAR ||
+                           (o->type == OBSTACLE_HANGING && o->y >= r->y + ROAD_THICKNESS);
+        return inside && (upper ? o->type < OBSTACLE_SPIKE : lower_type);
     }
-    return o->floor_y == GROUND_Y && o->type != OBSTACLE_HANGING;
+    return o->floor_y == GROUND_Y && (o->type < OBSTACLE_SPIKE || is_trap(o));
 }
 
 /* 道路生成的那一步新增了哪幾層的金幣：1 上層，2 下層，3 兩層都有，0 沒有 */
@@ -487,10 +643,21 @@ static int road_coin_layers(const GameState *before, const GameState *after)
     return layers;
 }
 
+static int new_coins(const GameState *before, const GameState *after)
+{
+    int count = 0;
+    for (int i = 0; i < MAX_COINS; i++) {
+        /* 同一格可能在同一步被回收再使用，此時金幣會跳到更右邊 */
+        bool reused = after->coins[i].x > before->coins[i].x;
+        count += after->coins[i].active && (!before->coins[i].active || reused);
+    }
+    return count;
+}
+
 static void test_spawn_rules(void)
 {
-    int spawned = 0, roads = 0, bad_width = 0, bad_coin = 0, bad_road = 0;
-    int max_coins = 0, max_obstacles = 0, by_type[4] = {0}, by_layers[4] = {0}, by_holes[ROAD_HOLES_MAX + 1] = {0};
+    int spawned = 0, roads = 0, bad_width = 0, bad_coin = 0, bad_road = 0, traps = 0, bad_trap = 0, in_runs = 0, spaced = 0;
+    int max_coins = 0, max_obstacles = 0, by_type[8] = {0}, by_action[3][3] = {{0}}, by_layers[4] = {0}, by_holes[ROAD_HOLES_MAX + 1] = {0};
     float smallest_gap = 1e9f, road_seconds = 0.0f, seconds = 0.0f;
 
     for (uint32_t seed = 1; spawned < 10000; seed++) {
@@ -521,6 +688,18 @@ static void test_spawn_rules(void)
                 changed = true;
                 spawned++;
                 by_type[o->type]++;
+                float run_gap = run_gap_seconds(&g, o);
+                if (run_gap > 0.0f) {
+                    in_runs++;
+                    if (run_gap > 0.3f) spaced++;
+                } else if (is_trap(o)) {
+                    traps++;
+                    if (o->hidden != 1.0f || new_coins(&before, &g) < TRAP_COINS) bad_trap++;
+                } else if (g.score >= VARIETY_MIN_METERS) {
+                    int lane = o->floor_y != GROUND_Y ? 1 : sections > 0 ? 2 : 0;
+                    bool low = o->floor_y - (o->y + o->h) < BAR_BOTTOM;
+                    by_action[lane][low ? 0 : o->type == OBSTACLE_HANGING ? 1 : 2]++;
+                }
                 if (!can_clear(&g, o)) bad_width++;
                 if (!fits_roads(&g, o)) bad_road++;
             }
@@ -535,19 +714,31 @@ static void test_spawn_rules(void)
             if (obstacles > max_obstacles) max_obstacles = obstacles;
         }
     }
-    CHECK(smallest_gap > 0.8f);
+    CHECK(smallest_gap > 0.75f);                /* 滯空 0.64 秒，還有時間反應 */
     CHECK(bad_width == 0);
     CHECK(bad_coin == 0);
     CHECK(bad_road == 0);
+    CHECK(bad_trap == 0);                       /* 每個陷阱都有完整的金幣預告 */
+    CHECK(spaced > in_runs / 4 && spaced < in_runs * 3 / 4);    /* 兩種都常出現 */
+    printf("spawn: duck runs: %d tight gaps, %d gaps with standing coins\n", in_runs - spaced, spaced);
+    printf("spawn: %d traps, one per %.0f s; one obstacle or run per %.2f s\n", traps,
+           seconds / (float)traps, seconds / (float)(spawned - in_runs));
     CHECK(max_coins < MAX_COINS);               /* 陣列夠大，不會漏生 */
     CHECK(max_obstacles < MAX_OBSTACLES);
     CHECK(roads > 0);
     CHECK(by_layers[0] == 0);                   /* 每段道路至少一層有金幣 */
     for (int i = 1; i < 4; i++) CHECK(by_layers[i] > roads / 4);    /* 三種情況約各佔三分之一 */
-    for (int i = 0; i < 4; i++) CHECK(by_type[i] > 0);
+    for (int i = 0; i < 8; i++) CHECK(by_type[i] > 0);
+    static const char *lanes[3] = { "ground", "upper", "lower" };
+    for (int i = 0; i < 3; i++) {               /* 每一層三類各約三分之一 */
+        int total = by_action[i][0] + by_action[i][1] + by_action[i][2];
+        for (int n = 0; n < 3; n++) CHECK(by_action[i][n] > total * 28 / 100 && by_action[i][n] < total * 39 / 100);
+        printf("spawn: %s lane: jump %d%%, duck %d%%, either %d%%\n", lanes[i],
+               100 * by_action[i][0] / total, 100 * by_action[i][1] / total, 100 * by_action[i][2] / total);
+    }
     for (int i = 0; i <= ROAD_HOLES_MAX; i++) CHECK(by_holes[i] > 0);
-    printf("spawn: %d obstacles (small %d, large %d, flying %d, hanging %d), smallest gap %.2f s\n",
-           spawned, by_type[0], by_type[1], by_type[2], by_type[3], smallest_gap);
+    printf("spawn: %d obstacles (small %d, large %d, flying %d, hanging %d, spike %d, bar %d), smallest gap %.2f s\n",
+           spawned, by_type[0], by_type[1], by_type[2], by_type[3], by_type[4], by_type[5], smallest_gap);
     printf("spawn: at most %d obstacles and %d coins at once; %d roads, one per %.0f s, %.1f s long\n",
            max_obstacles, max_coins, roads, seconds / (float)roads, road_seconds / (float)roads);
     printf("spawn: road coins: upper only %d, lower only %d, both %d\n", by_layers[1], by_layers[2], by_layers[3]);
@@ -595,14 +786,14 @@ static GameInput bot(const GameState *g, Route route)
     if (!next) return in;
 
     float bottom = next->floor_y - (next->y + next->h);
-    if (bottom >= FLYING_HIGH) return in;
-    if (bottom >= FLYING_MID) {
+    if (bottom >= BAR_BOTTOM) {
         in.duck_held = next->x < PLAYER_X + 150.0f;
         return in;
     }
     /* 讓最高點落在障礙正上方 */
     float distance = next->x + next->w / 2.0f - (PLAYER_X + PLAYER_STAND_W / 2.0f);
-    in.jump_pressed = distance <= g->speed * JUMP_SPEED / GRAVITY;
+    float lead = next->type == OBSTACLE_SPIKE ? 0.14f : JUMP_SPEED / GRAVITY;   /* 尖刺要頂著頭跳，滯空較短 */
+    in.jump_pressed = distance <= g->speed * lead;
     return in;
 }
 
@@ -645,6 +836,9 @@ int main(void)
     test_flyer_heights();
     test_road();
     test_road_entry_timing();
+    test_actions();
+    test_traps();
+    test_duck_run_gap();
     test_road_holes();
     test_never_inside_road();
     test_coins();

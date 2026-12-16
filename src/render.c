@@ -11,6 +11,7 @@ static const Color GROUND    = { 203, 213, 224, 255 };
 static const Color PLAYER    = {  49, 130, 206, 255 };
 static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color FLYER     = { 197,  48,  48, 255 };
+static const Color EITHER    = { 128,  90, 213, 255 };   /* 可蹲可跳 */
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 
@@ -45,6 +46,35 @@ static void draw_wallet(const GameState *g)
     DrawText(TextFormat("%d", g->progress.coins), 52, 24, 20, INK);
 }
 
+/* 一排尖刺。tip_y 是尖端，base_y 是底部，尖端可朝上或朝下。 */
+static void draw_teeth(float x, float w, int count, float tip_y, float base_y, Color color)
+{
+    float tooth = w / (float)count;
+    for (int n = 0; n < count; n++) {
+        Vector2 left  = { x + tooth * (float)n, base_y };
+        Vector2 right = { left.x + tooth, base_y };
+        Vector2 tip   = { left.x + tooth / 2.0f, tip_y };
+        /* raylib 的三角形頂點要逆時針 */
+        if (tip_y < base_y) DrawTriangle(tip, left, right, color);
+        else DrawTriangle(tip, right, left, color);
+    }
+}
+
+static void draw_trap(const Obstacle *o)
+{
+    const float teeth = 40.0f;
+    if (o->hidden >= 1.0f) return;
+
+    Box b = game_obstacle_box(o);
+    if (o->type == OBSTACLE_TRAP_BELOW) {
+        draw_teeth(b.x, b.w, 3, b.y, b.y + b.h, FLYER);
+    } else {
+        float base = b.y + b.h - teeth;
+        if (base > 0.0f) DrawRectangleRec((Rectangle){ b.x, 0.0f, b.w, base }, ACCENT);
+        draw_teeth(b.x, b.w, 3, b.y + b.h, base, ACCENT);
+    }
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[] = {
@@ -52,6 +82,8 @@ static void draw_world(const GameState *g)
         [OBSTACLE_LARGE]   = PLANT,
         [OBSTACLE_FLYING]  = FLYER,
         [OBSTACLE_HANGING] = ACCENT,
+        [OBSTACLE_SPIKE]   = FLYER,
+        [OBSTACLE_BAR]     = EITHER,
     };
 
     DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, LOGIC_HEIGHT - (int)GROUND_Y, GROUND);
@@ -78,10 +110,20 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
+        if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
+            draw_trap(o);
+            continue;
+        }
+        if (o->type == OBSTACLE_SPIKE) {
+            draw_teeth(o->x, o->w, 2, o->y, o->y + o->h, FLYER);
+            continue;
+        }
+        bool  mid = o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;
+        Color color = mid ? EITHER : colors[o->type];
         float w = o->w / (float)o->count;
         for (int n = 0; n < o->count; n++) {
             Rectangle r = { o->x + w * (float)n + 1.0f, o->y, w - 2.0f, o->h };
-            DrawRectangleRec(r, colors[o->type]);
+            DrawRectangleRec(r, color);
         }
     }
 
