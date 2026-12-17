@@ -1283,11 +1283,26 @@ static void test_skill_b(void)
     g.skill_energy = 1.0f;
     game_take_events(&g);
     step(&g, NONE);
-    CHECK(game_take_events(&g) & EVENT_SKILL);
+    unsigned events = game_take_events(&g);
+    CHECK((events & EVENT_SKILL) && (events & EVENT_SHATTER));
     CHECK(g.phase == PHASE_PLAYING && game_skill_active(&g) && !game_dashing(&g));
-    CHECK(!g.obstacles[0].active && !g.obstacles[1].active && !g.obstacles[2].active && !g.obstacles[3].active);
-    CHECK(g.obstacles[4].active);
+    for (int i = 0; i < 4; i++) {
+        CHECK(g.obstacles[i].active && g.obstacles[i].shattered && !game_obstacle_solid(&g.obstacles[i]));
+    }
+    CHECK(g.obstacles[3].hidden == 0.0f);      /* 藏著的陷阱整個炸出來 */
+    CHECK(!game_wall_armed(&g, &g.obstacles[2]));
+    CHECK(game_obstacle_solid(&g.obstacles[4]));
     CHECK(active_coins(&g) > 10);
+
+    /* 炸開的粒子跟著地面捲動，SHATTER_SECONDS 後消失 */
+    float shatter_x = g.obstacles[1].x;
+    int   shatter_ticks = 0;
+    while (g.obstacles[1].active && shatter_ticks < 60) {
+        step(&g, NONE);
+        shatter_ticks++;
+    }
+    CHECK(!g.obstacles[1].active && fabsf((float)shatter_ticks * TICK - SHATTER_SECONDS) < 2.0f * TICK);
+    CHECK(g.obstacles[1].x < shatter_x);
 
     bool alive = true, waited = true;
     int  coins = g.run_coins;
@@ -1296,9 +1311,9 @@ static void test_skill_b(void)
         if (g.skill_time > 1.5f * TICK) g.obstacles[5] = ground_block(PLAYER_X + 5.0f);
         step(&g, NONE);
         alive = alive && g.phase == PHASE_PLAYING;
-        if (g.obstacles[4].active && g.obstacles[4].x < LOGIC_WIDTH) waited = false;
+        if (game_obstacle_solid(&g.obstacles[4]) && g.obstacles[4].x < LOGIC_WIDTH) waited = false;
     }
-    CHECK(alive && waited && !g.obstacles[4].active);                   /* 進入畫面就變 */
+    CHECK(alive && waited && !g.obstacles[4].active);                   /* 進入畫面就變，炸完消失 */
     CHECK(g.run_coins - coins > 50);           /* 磁鐵效果：地面鋪滿並吸過來 */
     CHECK(g.magnet_time == 0.0f);              /* 不是道具的磁鐵 */
 
@@ -1311,7 +1326,7 @@ static bool any_obstacle_between(const GameState *g, float from, float to)
 {
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && o->x < to && o->x + o->w > from) return true;
+        if (game_obstacle_solid(o) && o->x < to && o->x + o->w > from) return true;
     }
     return false;
 }
@@ -1403,7 +1418,7 @@ static void test_skill_c(void)
     g.spawn_distance = 100.0f;                  /* 原本很快就要生成 */
     steps(&g, NONE, 2);
     CHECK(!game_dashing(&g) && !game_skill_active(&g));
-    CHECK(!g.obstacles[0].active && !g.obstacles[1].active && g.obstacles[2].active);
+    CHECK(g.obstacles[0].shattered && g.obstacles[1].shattered && game_obstacle_solid(&g.obstacles[2]));
     CHECK(LOGIC_WIDTH + g.spawn_distance >= PLAYER_X + safe);       /* 之後生成的也在範圍外 */
     CHECK(!any_obstacle_between(&g, PLAYER_X, PLAYER_X + safe - 2.0f * g.speed * TICK));
 

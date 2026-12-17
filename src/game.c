@@ -120,10 +120,15 @@ Box game_obstacle_box(const Obstacle *o)
     return (Box){ o->x, y, o->w, h };
 }
 
+bool game_obstacle_solid(const Obstacle *o)
+{
+    return o->active && !o->knocked && !o->shattered;
+}
+
 bool game_wall_armed(const GameState *g, const Obstacle *o)
 {
     (void)g;
-    return o->active && !o->knocked && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
+    return game_obstacle_solid(o) && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
 }
 
 /* 按一次打破最近的一面牆；牆還沒出現在畫面上時按沒有效果。 */
@@ -152,7 +157,7 @@ static bool hits_obstacle(const GameState *g)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && !o->knocked && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
+        if (game_obstacle_solid(o) && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
     }
     return false;
 }
@@ -325,7 +330,8 @@ static void add_coin(GameState *g, float x, float y)
     }
 }
 
-/* 障礙變成排滿它範圍的金幣（B 的技能、C 落地前清出空地）。藏著的陷阱也算。 */
+/* 障礙變成排滿它範圍的金幣（B 的技能、C 落地前清出空地）。藏著的陷阱也算。
+ * 障礙本身炸成粒子散開，SHATTER_SECONDS 後才消失。 */
 static void obstacle_to_coins(GameState *g, Obstacle *o)
 {
     int cols = (int)(o->w / COIN_SPACING + 0.5f);
@@ -339,7 +345,10 @@ static void obstacle_to_coins(GameState *g, Obstacle *o)
                      o->y + o->h * ((float)r + 0.5f) / (float)rows);
         }
     }
-    o->active = false;
+    o->shattered = true;
+    o->shatter_time = 0.0f;
+    o->hidden = 0.0f;                               /* 藏著的陷阱整個炸出來 */
+    g->events |= EVENT_SHATTER;
 }
 
 typedef struct {
@@ -409,7 +418,7 @@ static void add_trail_coin(GameState *g, float x)
     Box   box = { x - COIN_RADIUS - 4.0f, y - COIN_RADIUS, 2.0f * COIN_RADIUS + 8.0f, 2.0f * COIN_RADIUS };
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && overlaps(box, game_obstacle_box(o))) return;
+        if (game_obstacle_solid(o) && overlaps(box, game_obstacle_box(o))) return;
     }
     for (int i = 0; i < MAX_COINS; i++) {
         const Coin *c = &g->coins[i];
@@ -742,6 +751,11 @@ static void update_world(GameState *g, float dt)
         }
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
+        if (o->shattered) {                         /* 粒子跟著地面捲動 */
+            o->shatter_time += dt;
+            if (o->shatter_time >= SHATTER_SECONDS) o->active = false;
+            continue;
+        }
         /* 磁鐵期間預告的金幣會被吸走，已經生成的陷阱直接刺出 */
         bool near = o->x - (PLAYER_X + PLAYER_STAND_W) <= g->speed * TRAP_REVEAL_SECONDS;
         if (o->hidden > 0.0f && (near || magnet_on(g))) {
@@ -777,7 +791,7 @@ static void convert_on_screen(GameState *g)
 {
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (o->active && !o->knocked && o->x < LOGIC_WIDTH) obstacle_to_coins(g, o);
+        if (game_obstacle_solid(o) && o->x < LOGIC_WIDTH) obstacle_to_coins(g, o);
     }
 }
 
@@ -810,7 +824,7 @@ static void knock_obstacles(GameState *g)
     float middle = GROUND_Y / 2.0f;
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (!o->active || o->knocked || o->x + o->w <= PLAYER_X) continue;
+        if (!game_obstacle_solid(o) || o->x + o->w <= PLAYER_X) continue;
         float y = middle < o->y ? o->y : middle > o->y + o->h ? o->y + o->h : middle;
         if (o->x >= game_dash_shield_x(y)) continue;
         o->knocked = true;
@@ -835,7 +849,7 @@ static void end_dash(GameState *g)
     float safe_x = PLAYER_X + PLAYER_STAND_W + g->speed * (fall + DASH_SAFE_SECONDS);
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (o->active && !o->knocked && o->x < safe_x && o->x + o->w > PLAYER_X) obstacle_to_coins(g, o);
+        if (game_obstacle_solid(o) && o->x < safe_x && o->x + o->w > PLAYER_X) obstacle_to_coins(g, o);
     }
     if (g->spawn_distance < safe_x - LOGIC_WIDTH) g->spawn_distance = safe_x - LOGIC_WIDTH;
 }

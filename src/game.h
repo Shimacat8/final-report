@@ -45,7 +45,8 @@ enum {
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
     EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
     EVENT_UNLOCK    = 1 << 11,  /* 一局結束時解鎖了新角色 */
-    EVENT_KNOCK     = 1 << 12   /* C 衝刺時撞飛障礙 */
+    EVENT_KNOCK     = 1 << 12,  /* C 衝刺時撞飛障礙 */
+    EVENT_SHATTER   = 1 << 13   /* 障礙變成金幣，炸成粒子 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -89,6 +90,8 @@ typedef struct {
     float        vx, vy;        /* 撞飛時的速度（畫面座標，不跟著捲動），px/s */
     float        angle;         /* 撞飛時的旋轉角度，度 */
     float        spin;          /* 旋轉速度，度/s */
+    bool         shattered;     /* 變成金幣，正在炸成粒子散開，不再碰撞，SHATTER_SECONDS 後消失 */
+    float        shatter_time;  /* 炸開後經過的秒數 */
 } Obstacle;
 
 /* 上層道路的一段路面。實心，從下層往上跳會頂到底部。
@@ -166,6 +169,9 @@ Box game_player_box(const GameState *g);
 
 /* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
 Box game_obstacle_box(const Obstacle *o);
+
+/* 障礙還會不會撞到人：被撞飛或正在炸開的不會。 */
+bool game_obstacle_solid(const Obstacle *o);
 
 /* 道具的範圍 */
 Box game_item_box(const Item *item);

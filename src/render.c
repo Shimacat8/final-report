@@ -145,14 +145,63 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     }
 }
 
-/* 被 C 撞飛的障礙（方塊版，M4 換成正式的圖）：整組當成一塊，繞中心旋轉 */
-static void draw_knocked(const Obstacle *o, const Color *colors)
+/* 撞飛、炸開時整組障礙用的代表色 */
+static Color obstacle_color(const Obstacle *o, const Color *colors)
 {
-    Color color = o->type == OBSTACLE_WALL ? WALL
-                : o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE ? FLYER
-                : colors[o->type];
+    if (o->type == OBSTACLE_WALL) return WALL;
+    if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) return FLYER;
+    if (o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID) return EITHER;
+    return colors[o->type];
+}
+
+/* 被 C 撞飛的障礙（方塊版，M4 換成正式的圖）：整組當成一塊，繞中心旋轉 */
+static void draw_knocked(const Obstacle *o, Color color)
+{
     Rectangle r = { o->x + o->w / 2.0f, o->y + o->h / 2.0f, o->w, o->h };
     DrawRectanglePro(r, (Vector2){ o->w / 2.0f, o->h / 2.0f }, o->angle, color);
+}
+
+/* 0 到 1 的固定亂數，同一個 n 每次都一樣 */
+static float hash01(unsigned n)
+{
+    n ^= n >> 16;
+    n *= 0x7feb352dU;
+    n ^= n >> 15;
+    n *= 0x846ca68bU;
+    n ^= n >> 16;
+    return (float)(n & 0xFFFFFFu) / 16777216.0f;
+}
+
+static int clamp_int(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* B 把障礙變成金幣時，障礙炸成粒子往四周散開並淡出（方塊版，M4 換成正式的特效）。
+ * 粒子的位置都由炸開後的時間算出來，邏輯不用存每一顆。 */
+static void draw_shatter(const Obstacle *o, int slot, Color color)
+{
+    int   cols = clamp_int((int)(o->w / 10.0f), 2, 6);
+    int   rows = clamp_int((int)(o->h / 12.0f), 2, 12);
+    float t = o->shatter_time;
+    float fade = 1.0f - t / SHATTER_SECONDS;
+    float cx = o->x + o->w / 2.0f, cy = o->y + o->h / 2.0f;
+
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            unsigned n = (unsigned)((slot * 16 + r) * 16 + c) * 4u;
+            float px = o->x + o->w * ((float)c + 0.5f) / (float)cols;
+            float py = o->y + o->h * ((float)r + 0.5f) / (float)rows;
+            float dx = px - cx + (hash01(n) - 0.5f) * 24.0f;
+            float dy = py - cy + (hash01(n + 1) - 0.5f) * 24.0f;
+            float length = sqrtf(dx * dx + dy * dy) + 1.0f;
+            float speed = 220.0f + 260.0f * hash01(n + 2);
+            float x = px + dx / length * speed * t;
+            float y = py + (dy / length * speed - 160.0f) * t + 450.0f * t * t;   /* 先往上炸，再落下 */
+            float size = (4.0f + 5.0f * hash01(n + 3)) * (0.4f + 0.6f * fade);
+            DrawRectangleRec((Rectangle){ x - size / 2.0f, y - size / 2.0f, size, size }, Fade(color, fade));
+        }
+    }
 }
 
 /* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
@@ -232,7 +281,11 @@ static void draw_world(const GameState *g)
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
         if (o->knocked) {
-            draw_knocked(o, colors);
+            draw_knocked(o, obstacle_color(o, colors));
+            continue;
+        }
+        if (o->shattered) {
+            draw_shatter(o, i, obstacle_color(o, colors));
             continue;
         }
         if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {

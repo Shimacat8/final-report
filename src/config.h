@@ -130,6 +130,7 @@
 #define DASH_HEIGHT             200.0f  /* 衝刺時腳離地面的高度，高過上層道路 */
 #define DASH_RISE_SPEED         700.0f  /* 飛到衝刺高度的速度，px/s */
 #define DASH_SAFE_SECONDS       1.2f    /* 衝刺結束落地後，這段時間內的障礙會先變成金幣 */
+#define SHATTER_SECONDS         0.45f   /* B 把障礙變成金幣時，障礙炸成粒子散開的時間 */
 #define DASH_SHIELD_REACH       160.0f  /* 衝刺防護罩：圓弧最前端在角色中心前方多遠，上下兩端接到畫面頂端與地面 */
 #define KNOCK_SPEED_X           600.0f  /* 被 C 撞飛的障礙往右飛的速度（畫面座標），px/s */
 #define KNOCK_SPEED_Y           700.0f  /* 往上飛的初速，px/s */
