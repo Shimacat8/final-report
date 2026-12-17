@@ -73,14 +73,12 @@
 #define TRAP_COINS              7       /* 預告用的金幣數，連續出現時會依長度增加 */
 #define TRAP_COIN_SECONDS       0.08f   /* 相鄰金幣相隔幾秒的路程 */
 
-/* 牆壁：從畫面頂端到地面，跳不過也蹲不過，要在時限內按下牆上顯示的鍵破牆。
+/* 牆壁：從畫面頂端到地面，跳不過也蹲不過，出現在畫面上後按 WALL_KEY 就能破牆。
  * 只在一般地面出現，不計入三類障礙的比例。 */
 #define WALL_MIN_METERS         250
 #define WALL_CHANCE             0.1f    /* 不是道路與陷阱時，改成牆壁的機率 */
 #define WALL_W                  48.0f
-#define WALL_WINDOW_SECONDS     1.2f    /* 撞上前多久開始接受按鍵，提示同時開始閃爍 */
-#define WALL_KEY_NAMES          "ASDF"  /* 隨機挑一個；只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
-#define WALL_KEY_COUNT          ((int)sizeof(WALL_KEY_NAMES) - 1)
+#define WALL_KEY                'F'     /* 只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
 #define FIRST_SPAWN_DISTANCE    200.0f  /* 開局多留的空地 */
 #define GAP_SECONDS             0.82f   /* 最小間距 = 速度 × 此秒數 */
 #define GAP_RANDOM_MAX          1.5f    /* 實際間距最多為最小值的幾倍 */

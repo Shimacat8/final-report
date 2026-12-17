@@ -77,7 +77,7 @@ static void draw_trap(const Obstacle *o)
     }
 }
 
-/* 磚牆，中間是按鍵提示：進入時限後閃爍，之前以灰色顯示 */
+/* 磚牆，中間是閃爍的按鍵提示 */
 static void draw_wall(const GameState *g, const Obstacle *o)
 {
     DrawRectangleRec((Rectangle){ o->x, o->y, o->w, o->h }, WALL);
@@ -90,14 +90,13 @@ static void draw_wall(const GameState *g, const Obstacle *o)
 
     const float size = 40.0f;
     Rectangle key = { o->x + (o->w - size) / 2.0f, GROUND_Y - PLAYER_STAND_H - 60.0f, size, size };
-    bool armed = game_wall_armed(g, o);
-    bool lit = armed && (int)(g->phase_time * 10.0f) % 2 == 0;
-    Color fill = !armed ? GROUND : lit ? ACCENT : RAYWHITE;
-    Color ink = !armed ? MUTED : lit ? RAYWHITE : INK;
+    bool  lit = (int)(g->phase_time * 10.0f) % 2 == 0;
+    Color fill = lit ? ACCENT : RAYWHITE;
+    Color ink = lit ? RAYWHITE : INK;
 
     DrawRectangleRec(key, fill);
     DrawRectangleLinesEx(key, 3.0f, ink);
-    char name[2] = { WALL_KEY_NAMES[o->key], '\0' };
+    char name[2] = { WALL_KEY, '\0' };
     DrawText(name, (int)(key.x + (size - (float)MeasureText(name, 30)) / 2.0f), (int)key.y + 6, 30, ink);
 }
 

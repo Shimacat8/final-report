@@ -27,7 +27,7 @@ typedef struct {
     bool menu_up_pressed;
     bool menu_down_pressed;
     bool confirm_pressed;
-    unsigned wall_keys_pressed; /* 第 n 個位元：WALL_KEY_NAMES[n] 剛按下 */
+    bool wall_pressed;      /* 破牆鍵 WALL_KEY */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -40,7 +40,7 @@ enum {
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
     EVENT_PURCHASE  = 1 << 6,
     EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
-    EVENT_WALL_BREAK = 1 << 8   /* 按對鍵破牆 */
+    EVENT_WALL_BREAK = 1 << 8   /* 破牆 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -80,7 +80,6 @@ typedef struct {
     float        x, y, w, h;    /* 整組的左上角與大小 */
     float        hidden;        /* 陷阱用：1 完全藏著，0 完全刺出；其他障礙固定為 0 */
     float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
-    int          key;           /* 牆壁用：要按的鍵，WALL_KEY_NAMES 的索引 */
 } Obstacle;
 
 /* 上層道路的一段路面。實心，從下層往上跳會頂到底部。
@@ -141,7 +140,7 @@ Box game_player_box(const GameState *g);
 /* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
 Box game_obstacle_box(const Obstacle *o);
 
-/* 牆壁是否已進入可以破牆的時限，按鍵提示在這段時間閃爍。 */
+/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
 bool game_wall_armed(const GameState *g, const Obstacle *o);
 
 #endif

@@ -85,20 +85,21 @@ Box game_obstacle_box(const Obstacle *o)
 
 bool game_wall_armed(const GameState *g, const Obstacle *o)
 {
-    float ahead = o->x - (PLAYER_X + PLAYER_STAND_W);
-    return o->active && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH &&
-           o->x + o->w > PLAYER_X && ahead <= g->speed * WALL_WINDOW_SECONDS;
+    (void)g;
+    return o->active && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
 }
 
-/* 按對鍵就打破最近一面已進入時限的牆；太早按或按錯都沒有效果。 */
-static void break_wall(GameState *g, unsigned keys)
+/* 按一次打破最近的一面牆；牆還沒出現在畫面上時按沒有效果。 */
+static void break_wall(GameState *g, bool pressed)
 {
+    if (!pressed) return;
+
     Obstacle *wall = NULL;
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
         if (game_wall_armed(g, o) && (!wall || o->x < wall->x)) wall = o;
     }
-    if (wall && (keys & (1u << wall->key))) {
+    if (wall) {
         wall->active = false;
         g->events |= EVENT_WALL_BREAK;
     }
@@ -366,7 +367,7 @@ static void spawn_wall(GameState *g, float x)
     Obstacle o = {
         .active = true, .type = OBSTACLE_WALL, .count = 1,
         .x = x, .y = 0.0f, .w = WALL_W, .h = GROUND_Y,
-        .floor_y = GROUND_Y, .key = rng_range(g, 0, WALL_KEY_COUNT - 1),
+        .floor_y = GROUND_Y,
     };
     add_obstacle(g, &o);
     g->spawn_distance += WALL_W + random_gap(g, g->speed);
@@ -598,7 +599,7 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
 
     update_player(g, in, dt);
     update_world(g, dt);
-    break_wall(g, in->wall_keys_pressed);
+    break_wall(g, in->wall_pressed);
     enter_road(g);
     collect_coins(g);
 
