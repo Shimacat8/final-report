@@ -27,6 +27,7 @@ static void read_input(GameInput *in)
     in->menu_down_pressed |= IsKeyPressed(KEY_DOWN);
     in->confirm_pressed   |= space || IsKeyPressed(KEY_ENTER);
     in->wall_pressed      |= IsKeyPressed(WALL_KEY);  /* 字母鍵的代碼就是大寫字母的 ASCII 碼 */
+    in->skill_pressed     |= IsKeyPressed(SKILL_KEY);
 
     in->jump_held = IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_UP);
     in->duck_held = IsKeyDown(KEY_DOWN);

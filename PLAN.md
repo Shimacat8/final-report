@@ -139,11 +139,11 @@ typedef struct {
     bool jump_pressed;   /* 這一刻剛按下 */
     bool jump_held;      /* 持續按著，用來控制跳躍高度 */
     bool duck_held;
-    bool skill_pressed;  /* 使用角色技能 */
     bool pause_pressed;
     bool back_pressed;   /* 返回上一層；遊戲中為暫停 */
     bool menu_up_pressed, menu_down_pressed, confirm_pressed;
     bool wall_pressed;   /* 破牆鍵 F */
+    bool skill_pressed;  /* 技能鍵 X */
 } GameInput;
 
 enum {                   /* 事件用位元旗標，可同時發生多個 */
@@ -160,12 +160,12 @@ enum {                   /* 事件用位元旗標，可同時發生多個 */
     EVENT_SKILL     = 1 << 10   /* 發動角色技能 */
 };
 
-typedef enum { ITEM_MAGNET, ITEM_SHIELD } ItemType;
+typedef enum { ITEM_MAGNET, ITEM_SHIELD, ITEM_TYPE_COUNT } ItemType;
 
-typedef struct {         /* 地圖上的道具 */
-    float x, y;
-    int   type;          /* ItemType */
-    bool  active;
+typedef struct {         /* 地圖上的道具，大小為 ITEM_SIZE */
+    bool     active;
+    ItemType type;
+    float    x, y;       /* 中心點 */
 } Item;
 
 typedef struct {         /* 重玩時保留的資料，不存檔 */
@@ -185,7 +185,7 @@ typedef struct {
     Progress  progress;
     float     speed, distance, phase_time;
     int       score, run_coins;          /* 本局距離、本局金幣 */
-    float     next_item_distance;        /* 下一個道具出現的距離 */
+    float     next_item_distance;        /* distance 到這個值時生成下一個道具 */
     float     magnet_time;               /* 磁鐵剩餘秒數，0 表示沒有 */
     bool      shield_ready;
     float     invincible_time;
@@ -514,9 +514,19 @@ M0 環境 ─▶ M1 邏輯 ─▶ 定好介面 ─┬─▶ M2 道具與角色 �
                                └─▶ M4 渲染 ───────────────────────┘
 ```
 
-目前進度：M0、M1 完成，下一步是「定好介面」。
+目前進度：M0、M1、定好介面都已完成，接下來同時進行 M2（邏輯）與 M3、M4（音效、圖片）。
 
-1. **定好介面**（一人做，其他工作開始前完成）：把第 4 節新增的欄位與事件（道具、磁鐵時間、能量、技能時間、`EVENT_ITEM`、`EVENT_SKILL`、技能鍵）先加進 `game.h` 和 `main.c`，函式內容可以先空著。合併進 `main` 後，另一人再把 `main` 合併進自己的分支。
+**介面已經加進程式**，邏輯還沒寫，各模組可以先照這些名稱開發：
+
+| 用途 | 名稱 | 位置 |
+|---|---|---|
+| 新事件 | `EVENT_ITEM`（撿到道具）、`EVENT_SKILL`（發動技能）、`EVENT_WALL_BREAK`（破牆） | `game.h` |
+| 地圖道具 | `items[]`（`Item`：`active`、`type`、`x`、`y`），大小 `ITEM_SIZE` | `game.h`、`config.h` |
+| 道具效果 | `magnet_time`（大於 0 表示磁鐵中）、`shield_ready`（身上有護盾）、`invincible_time` | `game.h` |
+| 技能 | `skill_energy`（0 到 1，畫能量條用）、`skill_time`（大於 0 表示技能中）、技能鍵 `SKILL_KEY` | `game.h`、`config.h` |
+| 要寫的位置 | 搜尋 `TODO(M2)`、`TODO(M2.5)`、`TODO(M3)` | `game.c`、`render.c`、`audio.c`、`shop.c` |
+
+1. **定好介面**（已完成）：把第 4 節新增的欄位與事件（道具、磁鐵時間、能量、技能時間、`EVENT_ITEM`、`EVENT_SKILL`、技能鍵）先加進 `game.h` 和 `main.c`，函式內容可以先空著。合併進 `main` 後，另一人再把 `main` 合併進自己的分支。
 2. **同時進行**：一人做邏輯（M2 → M2.5），另一人做音效與圖片（M3、M4）。
 3. **收尾**：全部完成後一起做 M5 和 M6。
 

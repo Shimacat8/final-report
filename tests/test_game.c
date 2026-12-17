@@ -71,6 +71,24 @@ static void test_init(void)
     CHECK(g.rng != 0);
 }
 
+/* 開新的一局時，道具、磁鐵、護盾、能量、技能都歸零 */
+static void test_new_run_resets_items(void)
+{
+    GameState g = new_run(1);
+    g.items[0] = (Item){ .active = true, .type = ITEM_SHIELD, .x = 500.0f, .y = 400.0f };
+    g.magnet_time = 3.0f;
+    g.shield_ready = true;
+    g.skill_energy = 1.0f;
+    g.skill_time = 2.0f;
+    kill_player(&g);
+    while (g.phase_time < RESTART_DELAY) step(&g, NONE);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_PLAYING);
+    for (int i = 0; i < MAX_ITEMS; i++) CHECK(!g.items[i].active);
+    CHECK(g.magnet_time == 0.0f && !g.shield_ready && g.skill_energy == 0.0f && g.skill_time == 0.0f);
+    CHECK(g.next_item_distance == ITEM_INTERVAL_METERS * PX_PER_METER);
+}
+
 static void test_take_events_clears(void)
 {
     GameState g;
@@ -919,6 +937,7 @@ int main(void)
     test_init();
     test_take_events_clears();
     test_menu();
+    test_new_run_resets_items();
     test_character_screen();
     test_start_key_does_not_jump();
     test_jump();

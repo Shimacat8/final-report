@@ -156,6 +156,8 @@ static void draw_world(const GameState *g)
         }
     }
 
+    /* TODO(M2)：畫地圖道具（items）、磁鐵效果（magnet_time）、護盾特效（shield_ready） */
+    /* TODO(M2.5)：技能特效（skill_time） */
     Box p = game_player_box(g);
     DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, PLAYER);
     DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
@@ -163,6 +165,7 @@ static void draw_world(const GameState *g)
 
 static void draw_hud(const GameState *g)
 {
+    /* TODO(M2.5)：能量條（skill_energy），只有選用 B 或 C 時才顯示 */
     draw_wallet(g);
 
     /* 剛過里程碑時分數閃爍 */
