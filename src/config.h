@@ -121,7 +121,7 @@
 /* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖（暫定） */
 #define UNLOCK_METERS_B         500
 #define UNLOCK_METERS_C         1000
-#define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖時遮罩和鎖淡出的秒數 */
+#define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖角色、買下配件時遮罩淡出的秒數 */
 
 /* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
 #define SKILL_ENERGY_METERS     1000    /* 跑多遠能量集滿，技能期間不累積 */
@@ -138,5 +138,11 @@
 #define KNOCK_RANDOM            0.4f    /* 速度與旋轉隨機增加最多幾成，每個飛得不一樣 */
 #define KNOCK_GRAVITY           1800.0f
 #define KNOCK_SPIN              540.0f  /* 旋轉速度，度/s */
+
+/* 造型商店：頭帶的價格，金幣（暫定）。自動玩家用 A 每分鐘約 270 枚，用 B 約 380 枚 */
+#define PRICE_BAND_RED          100
+#define PRICE_BAND_YELLOW       300
+#define PRICE_BAND_PURPLE       600
+#define PRICE_BAND_BLACK        1000
 
 #endif

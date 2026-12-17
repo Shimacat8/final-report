@@ -9,7 +9,8 @@
 
 typedef enum {
     PHASE_MENU,         /* 主畫面 */
-    PHASE_CHARACTER,    /* 角色畫面：預覽、購買、選用 */
+    PHASE_CHARACTER,    /* 角色畫面：預覽、解鎖、選用 */
+    PHASE_SHOP,         /* 造型商店：買配件、戴上、取下 */
     PHASE_HELP,         /* 操作說明 */
     PHASE_PLAYING,
     PHASE_PAUSED,
@@ -17,7 +18,7 @@ typedef enum {
 } GamePhase;
 
 /* 主畫面選項，依顯示順序 */
-typedef enum { MENU_START, MENU_CHARACTER, MENU_HELP, MENU_QUIT, MENU_COUNT } MenuItem;
+typedef enum { MENU_START, MENU_CHARACTER, MENU_SHOP, MENU_HELP, MENU_QUIT, MENU_COUNT } MenuItem;
 
 typedef struct {
     bool jump_pressed;      /* pressed：這一刻剛按下 */
@@ -39,8 +40,8 @@ enum {
     EVENT_DEATH     = 1 << 3,
     EVENT_COIN      = 1 << 4,
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
-    EVENT_PURCHASE  = 1 << 6,
-    EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
+    EVENT_PURCHASE  = 1 << 6,   /* 買了配件 */
+    EVENT_DENIED    = 1 << 7,   /* 金幣不足，或角色還沒達到解鎖門檻 */
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
     EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
@@ -51,12 +52,25 @@ enum {
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
 
+/* 頭部配件，所有角色共用。方塊版是純色頭帶 */
+typedef enum {
+    ACCESSORY_RED,
+    ACCESSORY_YELLOW,
+    ACCESSORY_PURPLE,
+    ACCESSORY_BLACK,
+    ACCESSORY_COUNT
+} AccessoryId;
+
+#define ACCESSORY_NONE  (-1)    /* 沒戴配件 */
+
 /* 重玩時保留的資料。不存檔，關閉遊戲就歸零。 */
 typedef struct {
     int         high_score;             /* 公尺 */
     int         coins;
     unsigned    characters_unlocked;    /* 第 n 個位元代表 CharacterId n */
     CharacterId character_selected;
+    unsigned    accessories_unlocked;   /* 已買的配件，第 n 個位元代表 AccessoryId n */
+    int         accessory_selected;     /* 戴著的配件 AccessoryId，ACCESSORY_NONE 表示沒戴 */
 } Progress;
 
 typedef struct {
@@ -151,6 +165,8 @@ typedef struct {
     int       menu_cursor;      /* MenuItem */
     int       character_cursor; /* 角色畫面目前預覽的角色，CharacterId */
     float     unlock_fade[CHARACTER_COUNT];  /* 剛解鎖的角色，遮罩和鎖還要多少秒淡出完 */
+    int       accessory_cursor; /* 造型商店目前預覽的配件，AccessoryId */
+    float     buy_fade[ACCESSORY_COUNT];  /* 剛買下的配件，列表的遮罩還要多少秒淡出完 */
     bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;

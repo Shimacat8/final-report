@@ -30,9 +30,13 @@ void shop_tick(GameState *g, float dt)
         g->unlock_fade[id] -= dt;
         if (g->unlock_fade[id] < 0.0f) g->unlock_fade[id] = 0.0f;
     }
+    for (int id = 0; id < ACCESSORY_COUNT; id++) {
+        g->buy_fade[id] -= dt;
+        if (g->buy_fade[id] < 0.0f) g->buy_fade[id] = 0.0f;
+    }
 }
 
-void shop_update(GameState *g, const GameInput *in)
+void shop_character_update(GameState *g, const GameInput *in)
 {
     if (in->menu_up_pressed)
         g->character_cursor = (g->character_cursor + CHARACTER_COUNT - 1) % CHARACTER_COUNT;
@@ -53,4 +57,50 @@ void shop_update(GameState *g, const GameInput *in)
     } else {
         g->events |= EVENT_DENIED;
     }
+}
+
+/* ---------- 造型商店 ---------- */
+
+int shop_accessory_price(AccessoryId id)
+{
+    switch (id) {
+    case ACCESSORY_RED:    return PRICE_BAND_RED;
+    case ACCESSORY_YELLOW: return PRICE_BAND_YELLOW;
+    case ACCESSORY_PURPLE: return PRICE_BAND_PURPLE;
+    case ACCESSORY_BLACK:  return PRICE_BAND_BLACK;
+    default:               return 0;
+    }
+}
+
+bool shop_owns_accessory(const GameState *g, AccessoryId id)
+{
+    return (g->progress.accessories_unlocked & (1u << id)) != 0;
+}
+
+void shop_accessory_update(GameState *g, const GameInput *in)
+{
+    if (in->menu_up_pressed)
+        g->accessory_cursor = (g->accessory_cursor + ACCESSORY_COUNT - 1) % ACCESSORY_COUNT;
+    if (in->menu_down_pressed)
+        g->accessory_cursor = (g->accessory_cursor + 1) % ACCESSORY_COUNT;
+
+    if (!in->confirm_pressed) return;
+
+    AccessoryId id = (AccessoryId)g->accessory_cursor;
+    if (g->progress.accessory_selected == (int)id) {      /* 已戴著：取下 */
+        g->progress.accessory_selected = ACCESSORY_NONE;
+        return;
+    }
+    if (!shop_owns_accessory(g, id)) {
+        int price = shop_accessory_price(id);
+        if (g->progress.coins < price) {
+            g->events |= EVENT_DENIED;
+            return;
+        }
+        g->progress.coins -= price;
+        g->progress.accessories_unlocked |= 1u << id;
+        g->buy_fade[id] = UNLOCK_FADE_SECONDS;
+        g->events |= EVENT_PURCHASE;
+    }
+    g->progress.accessory_selected = (int)id;           /* 買下或已擁有：戴上 */
 }

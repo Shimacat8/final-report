@@ -25,7 +25,7 @@ mingw32-make run         # 編譯並開啟遊戲
 | P | 暫停／繼續 | |
 | ESC | 暫停，再按一次回主畫面 | 返回上一層 |
 
-目前是方塊版：藍色是玩家，綠色和紅色要跳（地面障礙、低飛行障礙、尖刺），橘色要蹲（吊掛障礙），紫色可蹲可跳（中飛行障礙、浮空橫桿）。大尖刺平常看不見，金幣排成拱形就跳，往下凹就蹲。磚牆跳不過也蹲不過，看到牆就按 F 破牆。紅色 U 形是磁鐵，青色圓形是護盾。單局跑到 500 公尺可以解鎖角色 B、1000 公尺可以解鎖 C，到角色畫面按 Enter 解鎖，再按一次選用。未解鎖的角色有暗色遮罩和鎖頭。選用 B 或 C 時畫面上方有能量條，每跑 1000 公尺自動發動技能：B 把畫面上的障礙變成金幣，C 無敵往前衝刺。金幣暫時沒有用途，等造型商店（M2.6）。還沒有聲音。
+目前是方塊版：藍色是玩家，綠色和紅色要跳（地面障礙、低飛行障礙、尖刺），橘色要蹲（吊掛障礙），紫色可蹲可跳（中飛行障礙、浮空橫桿）。大尖刺平常看不見，金幣排成拱形就跳，往下凹就蹲。磚牆跳不過也蹲不過，看到牆就按 F 破牆。紅色 U 形是磁鐵，青色圓形是護盾。單局跑到 500 公尺可以解鎖角色 B、1000 公尺可以解鎖 C，到角色畫面按 Enter 解鎖，再按一次選用。未解鎖的角色有暗色遮罩和鎖頭。選用 B 或 C 時畫面上方有能量條，每跑 1000 公尺自動發動技能：B 把畫面上的障礙變成金幣，C 無敵往前衝刺。金幣在主畫面的「SHOP」買頭帶（紅、黃、紫、黑），買了直接戴上，所有角色共用，再按一次取下。還沒有聲音。
 
 **想改手感**：修改 `src/config.h` 的數值，存檔後再執行 `mingw32-make run`。
 
@@ -40,6 +40,7 @@ mingw32-make run         # 編譯並開啟遊戲
 | 道具更常出現 | `ITEM_INTERVAL_METERS` 改小，例如 50 |
 | 只出現護盾 | `ITEM_MAGNET_CHANCE` 改成 0 |
 | 很快就解鎖角色 | `UNLOCK_METERS_B`、`UNLOCK_METERS_C` 改小，例如 20、40 |
+| 很快就買得起配件 | `PRICE_BAND_RED` 等四個價格改小，例如 1 |
 | 整體快慢 | `SPEED_START`、`SPEED_GAIN`、`SPEED_MAX` |
 | 跳躍高度與滯空時間 | `JUMP_SPEED`、`GRAVITY` |
 
@@ -137,7 +138,7 @@ final-report/
 
 ```c
 /* game.h */
-typedef enum { PHASE_MENU, PHASE_CHARACTER, PHASE_HELP, PHASE_PLAYING, PHASE_PAUSED, PHASE_GAME_OVER } GamePhase;
+typedef enum { PHASE_MENU, PHASE_CHARACTER, PHASE_SHOP, PHASE_HELP, PHASE_PLAYING, PHASE_PAUSED, PHASE_GAME_OVER } GamePhase;
 
 typedef struct {
     bool jump_pressed;   /* 這一刻剛按下 */
@@ -179,8 +180,8 @@ typedef struct {         /* 重玩時保留的資料；做了 M7 才存檔 */
     int      coins;
     unsigned characters_unlocked;  /* 位元旗標，每個角色一個位元 */
     int      character_selected;
-    unsigned accessories_unlocked; /* M2.6：已買的配件，每個一個位元 */
-    int      accessory_selected;   /* M2.6：目前戴的配件，-1 表示沒戴 */
+    unsigned accessories_unlocked; /* 已買的配件，每個 AccessoryId 一個位元 */
+    int      accessory_selected;   /* 目前戴的配件，ACCESSORY_NONE（-1）表示沒戴 */
 } Progress;
 
 typedef struct {
@@ -210,9 +211,12 @@ void     game_update(GameState *g, const GameInput *in, float dt);
 unsigned game_take_events(GameState *g);      /* 取出事件並清空 */
 Box      game_player_box(const GameState *g); /* 玩家目前的外觀範圍，給 render 用 */
 
-/* shop.h，由 game_update 在角色畫面時呼叫 */
-void shop_update(GameState *g, const GameInput *in);
+/* shop.h，由 game_update 在角色畫面、造型商店時呼叫 */
+void shop_character_update(GameState *g, const GameInput *in);
 bool shop_can_unlock(const GameState *g, CharacterId id);  /* 達到門檻、還沒解鎖，給 render 畫「Ready!」和發光的鎖 */
+void shop_accessory_update(GameState *g, const GameInput *in);
+int  shop_accessory_price(AccessoryId id);
+bool shop_owns_accessory(const GameState *g, AccessoryId id);
 
 /* audio.h */
 void audio_init(void);                        /* 失敗時進入無聲模式 */
@@ -288,7 +292,7 @@ while (!WindowShouldClose() && !game.quit_requested) {
 
 **操作**：空白鍵或 ↑ 跳躍，↓ 蹲下（空中為快速下墜），F 破牆，P 或 ESC 暫停，M 靜音，F11 全螢幕。選單用 ↑↓ 選擇，Enter 或空白鍵確認，ESC 返回上一層。要離開遊戲，在主畫面選「結束遊戲」或直接關閉視窗。
 
-**操作說明頁**：主畫面的「操作說明」列出按鍵（跳、蹲、破牆、暫停）和玩法提示（距離計分、跑得遠解鎖角色、能量條集滿自動發動技能、陷阱的金幣預告、牆壁要按 F 破壞）。只列目前做好的按鍵，靜音、全螢幕等做好後再加上。技能不用按鍵。
+**操作說明頁**：主畫面的「操作說明」列出按鍵（跳、蹲、破牆、暫停）和玩法提示（距離計分、金幣在 SHOP 買頭帶、跑得遠解鎖角色、能量條集滿自動發動技能、陷阱的金幣預告、牆壁要按 F 破壞）。只列目前做好的按鍵，靜音、全螢幕等做好後再加上。技能不用按鍵。
 
 **狀態切換**
 
@@ -300,7 +304,7 @@ while (!WindowShouldClose() && !game.quit_requested) {
                       暫停 ──ESC──▶ 主畫面
 
 主畫面 ──角色──────▶ 角色畫面 ──ESC──▶ 主畫面
-主畫面 ──造型商店──▶ 商店畫面 ──ESC──▶ 主畫面（M2.6）
+主畫面 ──造型商店──▶ 商店畫面 ──ESC──▶ 主畫面
 主畫面 ──操作說明──▶ 說明畫面 ──ESC/Enter──▶ 主畫面
 主畫面 ──結束遊戲──▶ 關閉視窗
 ```
@@ -410,9 +414,19 @@ while (!WindowShouldClose() && !game.quit_requested) {
 金幣用來買角色配件，純外觀，不影響玩法。
 
 - 主畫面新增「造型商店」，放在「角色」之後。
-- 配件只戴在頭上（帽子、眼鏡等），一次戴一個，所有角色共用。先做 3 到 4 個。
-- 畫面和角色畫面類似：左邊是配件列表，顯示「戴著」「已擁有」或價格；右邊預覽目前選用的角色戴上這個配件。
-- 按 Enter：未擁有就購買並直接戴上，金幣不足時不扣款並提示；已擁有就戴上；再按一次已戴著的就取下。
+- 配件只戴在頭上，一次戴一個，所有角色共用。第一版是 4 條純色頭帶，綁在眼睛上方，後面有兩條帶子飄動（`AccessoryId`、`draw_headband`）。
+
+| 配件 | 價格（暫定） |
+|---|---|
+| 紅色頭帶 | 100 |
+| 黃色頭帶 | 300 |
+| 紫色頭帶 | 600 |
+| 黑色頭帶 | 1000 |
+
+- 畫面和角色畫面類似：左邊是配件列表，顯示「Wearing」「Owned」或價格。還沒買的那一列和未解鎖的角色一樣蓋一層暗色半透明遮罩，價格買得起是金色、買不起是白色；買下時遮罩淡出（`buy_fade`，秒數同 `UNLOCK_FADE_SECONDS`）。預覽區不加遮罩，方便看戴起來的樣子；右邊預覽目前選用的角色戴上游標所在的配件，下方提示按 Enter 會做什麼（買、戴上、取下，或還差多少金幣）。
+- 進入畫面時，游標停在戴著的配件，沒戴就停在第一個。
+- 角色畫面的預覽和遊戲中，角色都戴著目前的配件。
+- 按 Enter：未擁有就購買並直接戴上（`EVENT_PURCHASE`），金幣不足時不扣款（`EVENT_DENIED`）；已擁有就戴上；再按一次已戴著的就取下。
 - 價格在製作時依金幣數量決定（目前約每分鐘 270 枚，有磁鐵時更多）。因為不存檔，要讓玩家一次遊玩就買得到一部分。
 - 美術：3 個角色的頭部位置要一致，配件只要畫一次。做不到的話，每個角色、每個動作要記錄頭部的位置。
 
@@ -475,7 +489,7 @@ while (!WindowShouldClose() && !game.quit_requested) {
 - 圖片載入失敗時退回方塊，不讓程式當掉。
 - 背景分成天空、遠景、地面三層，以不同速度捲動製造景深。
 - 角色動畫：跑步 2 到 4 格、跳躍、蹲下、死亡。共 3 個角色，圖片尺寸與格數要一致，頭部位置也盡量一致，配件才能共用。
-- 配件（M2.6）：3 到 4 個頭部配件，要對得上每個角色的每個動作。
+- 配件（M2.6）：4 個頭部配件（目前是純色頭帶，見 `render.c` 的 `ACCESSORIES` 和 `draw_headband`），要對得上每個角色的每個動作。
 - 另需牆壁與閃爍的 F 鍵提示、牆壁碎裂效果、金幣、磁鐵與護盾的道具圖示、護盾特效、磁鐵吸金幣的效果、能量條，以及 B 和 C 的技能特效、B 的障礙炸開粒子（`Obstacle` 的 `shattered`、`shatter_time`）、C 的圓弧防護罩（`game_dash_shield_x`）與撞飛障礙的效果（`Obstacle` 的 `knocked`、`angle`）。
 - 角色自行設計，不直接使用 Chrome 小恐龍的圖。外部素材優先選 CC0，並記錄在 `CREDITS.md`。
 
@@ -577,7 +591,7 @@ M0 環境 ─▶ M1 邏輯 ─▶ 定好介面 ─┬─▶ M2 道具與角色 �
                                └─▶ M4 渲染 ──────────────────────────────────────────┘
 ```
 
-目前進度：M0、M1、定好介面、M2、M2.5 都已完成。接下來是 M2.6（造型商店），同時進行 M3、M4（音效、圖片）。
+目前進度：M0、M1、定好介面、M2、M2.5、M2.6 都已完成。接下來是 M3、M4（音效、圖片），之後一起做 M5、M6。
 
 **介面已經加進程式**，邏輯還沒寫，各模組可以先照這些名稱開發：
 
@@ -587,7 +601,8 @@ M0 環境 ─▶ M1 邏輯 ─▶ 定好介面 ─┬─▶ M2 道具與角色 �
 | 地圖道具 | `items[]`（`Item`：`active`、`type`、`x`、`y`），大小 `ITEM_SIZE` | `game.h`、`config.h` |
 | 道具效果 | `magnet_time`（大於 0 表示磁鐵中）、`shield_ready`（身上有護盾）、`invincible_time` | `game.h` |
 | 技能 | `skill_energy`（0 到 1，畫能量條用）、`skill_time`（剩餘秒數）、`game_skill_active`、`game_dashing`（C 衝刺中）、`game_skill_seconds`（技能總秒數，A 為 0）。技能自動發動，沒有技能鍵 | `game.h`、`config.h` |
-| 要寫的位置 | 搜尋 `TODO(M3)`（M2、M2.5 的都已完成） | `audio.c` |
+| 配件 | `progress.accessory_selected`（`ACCESSORY_NONE` 表示沒戴）、`AccessoryId`；買配件時 `EVENT_PURCHASE`，金幣不足時 `EVENT_DENIED` | `game.h` |
+| 要寫的位置 | 搜尋 `TODO(M3)`（M2、M2.5、M2.6 的都已完成） | `audio.c` |
 
 1. **定好介面**（已完成）：把第 4 節新增的欄位與事件（道具、磁鐵時間、能量、技能時間、`EVENT_ITEM`、`EVENT_SKILL`、技能鍵）先加進 `game.h` 和 `main.c`，函式內容可以先空著。合併進 `main` 後，另一人再把 `main` 合併進自己的分支。
 2. **同時進行**：一人做邏輯（M2 → M2.5 → M2.6），另一人做音效與圖片（M3、M4）。
@@ -663,10 +678,12 @@ M0 環境 ─▶ M1 邏輯 ─▶ 定好介面 ─┬─▶ M2 道具與角色 �
 
 **M2.6 造型商店**
 
-- [ ] 主畫面新增造型商店
-- [ ] 配件的購買、戴上、取下
-- [ ] 預覽區與遊戲中顯示配件（方塊版先用簡單圖形）
-- [ ] 商店測試
+- [x] 主畫面新增造型商店
+- [x] 配件的購買、戴上、取下（4 條純色頭帶）
+- [x] 預覽區與遊戲中顯示配件（方塊版先用簡單圖形）
+- [x] 商店測試
+- [x] 還沒買的頭帶在列表蓋暗色遮罩，買下時淡出；商店的預覽區不加遮罩
+- [x] 操作說明頁的 TIPS 加上「金幣在 SHOP 買頭帶」
 
 **M3 音效**
 

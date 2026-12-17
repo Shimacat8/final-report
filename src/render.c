@@ -44,6 +44,19 @@ static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
                                        "Also pulls in coins like a magnet." } },
 };
 
+/* 造型商店的配件。方塊版是純色頭帶，M4 換成圖片 */
+typedef struct {
+    const char *name;
+    Color       color;
+} AccessoryInfo;
+
+static const AccessoryInfo ACCESSORIES[ACCESSORY_COUNT] = {
+    [ACCESSORY_RED]    = { "Red Band",    { 229,  62,  62, 255 } },
+    [ACCESSORY_YELLOW] = { "Yellow Band", { 236, 201,  75, 255 } },
+    [ACCESSORY_PURPLE] = { "Purple Band", { 128,  90, 213, 255 } },
+    [ACCESSORY_BLACK]  = { "Black Band",  {  26,  32,  44, 255 } },
+};
+
 
 bool render_init(void)
 {
@@ -81,6 +94,23 @@ static void draw_wallet(const GameState *g)
 {
     draw_coin(34, 34);
     DrawText(TextFormat("%d", g->progress.coins), 52, 24, 20, INK);
+}
+
+/* 頭帶：綁在角色頭頂、眼睛上方，後面（左邊）有兩條飄動的帶子。
+   (x, y) 是角色外觀的左上角，w 是寬度，scale 是放大倍數（遊戲中 1，預覽 2），time 讓帶子飄動 */
+static void draw_headband(float x, float y, float w, float scale, Color color, float time)
+{
+    float s = scale;
+    Color dark = ColorBrightness(color, -0.35f);
+    float band_y = y + 1.0f * s, band_h = 6.0f * s;
+    float knot_y = band_y + band_h / 2.0f;
+    Vector2 knot = { x - 1.0f * s, knot_y };
+    float wave = sinf(time * 12.0f) * 2.0f * s;
+    DrawLineEx(knot, (Vector2){ x - 17.0f * s, knot_y - 4.0f * s + wave }, 4.0f * s, color);
+    DrawLineEx(knot, (Vector2){ x - 14.0f * s, knot_y + 7.0f * s - wave }, 4.0f * s, dark);
+    DrawRectangleRec((Rectangle){ x - 1.0f * s, band_y, w + 2.0f * s, band_h }, color);
+    DrawRectangleRec((Rectangle){ x - 1.0f * s, band_y + band_h - 1.0f * s, w + 2.0f * s, 1.0f * s }, dark);
+    DrawRectangleRec((Rectangle){ x - 4.0f * s, knot_y - 3.0f * s, 5.0f * s, 6.0f * s }, dark);
 }
 
 /* 一排尖刺。tip_y 是尖端，base_y 是底部，尖端可朝上或朝下。 */
@@ -330,6 +360,12 @@ static void draw_world(const GameState *g)
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, body);
     DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
+    int worn = g->progress.accessory_selected;
+    if (worn != ACCESSORY_NONE) {
+        Color band = ACCESSORIES[worn].color;
+        if (body.a < 255) band = Fade(band, 0.35f);    /* 無敵閃爍時和身體一起變淡 */
+        draw_headband(p.x, p.y, p.w, 1.0f, band, g->distance / 300.0f);
+    }
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
     if (g->shield_ready) {
@@ -385,6 +421,7 @@ static void draw_menu(const GameState *g)
     static const char *labels[MENU_COUNT] = {
         [MENU_START]     = "START",
         [MENU_CHARACTER] = "CHARACTERS",
+        [MENU_SHOP]      = "SHOP",
         [MENU_HELP]      = "HOW TO PLAY",
         [MENU_QUIT]      = "QUIT",
     };
@@ -449,8 +486,8 @@ static void draw_lock(float x, float y, float open, float alpha, bool ready, flo
     DrawRectangleRec((Rectangle){ x - 1.5f, y + 12.0f, 3.0f, 9.0f }, Fade(INK, alpha));
 }
 
-/* 預覽框：M4 換成角色的跑步動畫。未解鎖時蓋上暗色遮罩，右上角有鎖 */
-static void draw_preview(const GameState *g, int id, Rectangle frame)
+/* 預覽框：M4 換成角色的跑步動畫。lock 為 true 時（角色畫面），未解鎖的角色蓋上暗色遮罩，右上角有鎖 */
+static void draw_preview(const GameState *g, int id, int accessory, bool lock, Rectangle frame)
 {
     const CharacterInfo *c = &CHARACTERS[id];
     DrawRectangleRec(frame, RAYWHITE);
@@ -463,8 +500,10 @@ static void draw_preview(const GameState *g, int id, Rectangle frame)
     float x = frame.x + (frame.width - w) / 2.0f;
     DrawRectangleRec((Rectangle){ x, floor - h, w, h }, c->color);
     DrawRectangleRec((Rectangle){ x + w - 28.0f, floor - h + 16.0f, 12.0f, 12.0f }, RAYWHITE);
+    if (accessory != ACCESSORY_NONE)
+        draw_headband(x, floor - h, w, 2.0f, ACCESSORIES[accessory].color, g->phase_time);
 
-    float shade = lock_shade(g, id);
+    float shade = lock ? lock_shade(g, id) : 0.0f;
     if (shade <= 0.0f) return;
     DrawRectangleRec(frame, Fade(BLACK, 0.55f * shade));
     bool locked = !(g->progress.characters_unlocked & (1u << id));
@@ -501,7 +540,7 @@ static void draw_characters(const GameState *g)
         text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
     }
 
-    draw_preview(g, cursor, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
+    draw_preview(g, cursor, g->progress.accessory_selected, true, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
     if (cursor != CHARACTER_A) {
@@ -516,6 +555,67 @@ static void draw_characters(const GameState *g)
     else action = TextFormat("Run %d m in one go to unlock (best %d m)",
                              shop_unlock_meters((CharacterId)cursor), g->progress.high_score);
     text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", action), 495, 18, INK);
+}
+
+static const char *accessory_action(const GameState *g, int id)
+{
+    if (id == g->progress.accessory_selected) return "ENTER: take off";
+    if (shop_owns_accessory(g, (AccessoryId)id)) return "ENTER: wear";
+    int price = shop_accessory_price((AccessoryId)id);
+    if (g->progress.coins >= price) return TextFormat("ENTER: buy for %d coins", price);
+    return TextFormat("Need %d more coins", price - g->progress.coins);
+}
+
+/* 造型商店：版面和角色畫面相同，左邊配件列表，右邊預覽目前選用的角色戴上配件 */
+static void draw_shop(const GameState *g)
+{
+    const int list_x = 60, list_w = 330;
+    const int info_x = 430, info_w = 470;
+    int cursor = g->accessory_cursor;
+
+    draw_wallet(g);
+    text_center("SHOP", 40, 50, INK);
+
+    for (int i = 0; i < ACCESSORY_COUNT; i++) {
+        int y = 120 + i * 66;
+        bool selected = i == cursor;
+        Rectangle row = { (float)list_x, (float)y, (float)list_w, 54.0f };
+        if (selected) DrawRectangleRec(row, PLAYER);
+        else DrawRectangleLinesEx(row, 2.0f, MUTED);
+        /* 色塊：白底上的一段頭帶 */
+        DrawRectangle(list_x + 12, y + 13, 28, 28, RAYWHITE);
+        DrawRectangle(list_x + 14, y + 22, 24, 10, ACCESSORIES[i].color);
+        DrawText(ACCESSORIES[i].name, list_x + 52, y + 16, 22, selected ? RAYWHITE : INK);
+
+        /* 還沒買的蓋上和角色畫面相同的暗色遮罩，買下時淡出；狀態文字畫在遮罩上面 */
+        bool owned = shop_owns_accessory(g, (AccessoryId)i);
+        float shade = owned ? g->buy_fade[i] / UNLOCK_FADE_SECONDS : 1.0f;
+        if (shade > 0.0f) DrawRectangleRec(row, Fade(BLACK, 0.45f * shade));
+
+        int right = list_x + list_w - 14;
+        Color note = selected || shade > 0.0f ? RAYWHITE : MUTED;
+        if (i == g->progress.accessory_selected) {
+            text_right("Wearing", right, y + 18, 18, note);
+        } else if (owned) {
+            text_right("Owned", right, y + 18, 18, note);
+        } else {
+            /* 價格：買得起是金色（和角色的「Ready!」一樣），買不起是白色 */
+            const char *price = TextFormat("%d", shop_accessory_price((AccessoryId)i));
+            bool afford = g->progress.coins >= shop_accessory_price((AccessoryId)i);
+            Color color = afford ? COIN : RAYWHITE;
+            text_right(price, right, y + 17, 20, color);
+            draw_coin((float)(right - MeasureText(price, 20) - 14), (float)y + 27.0f);
+        }
+    }
+
+    draw_preview(g, g->progress.character_selected, cursor, false,
+                 (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
+    DrawText(ACCESSORIES[cursor].name, info_x, 318, 26, ACCENT);
+    DrawText("A headband for every character.", info_x, 356, 20, INK);
+    DrawText("Just for looks: it does not change the run.", info_x, 382, 20, INK);
+    DrawText("Wear one at a time. Press ENTER again to take it off.", info_x, 420, 18, MUTED);
+
+    text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", accessory_action(g, cursor)), 495, 18, INK);
 }
 
 /* 按鍵外框，回傳右邊的 x，方便接著畫下一個 */
@@ -541,8 +641,8 @@ static void draw_help(void)
         { { "P", "ESC" },    "Pause" },
     };
     static const char *tips[] = {
-        "Run as far as you can.",
         "The distance is your score.",
+        "Coins buy headbands in the SHOP.",
         "",
         "Run far in a single run to",
         "unlock new characters. Their skill",
@@ -614,6 +714,7 @@ void render_draw(const GameState *g)
     switch (g->phase) {
     case PHASE_MENU:      draw_menu(g); break;
     case PHASE_CHARACTER: draw_characters(g); break;
+    case PHASE_SHOP:      draw_shop(g); break;
     case PHASE_HELP:      draw_help(); break;
     case PHASE_PLAYING:
         draw_world(g);
