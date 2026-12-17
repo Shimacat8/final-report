@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "shop.h"
 
 static int checks, failures;
 
@@ -75,12 +76,14 @@ static void test_init(void)
 static void test_new_run_resets_items(void)
 {
     GameState g = new_run(1);
+    kill_player(&g);
+    CHECK(g.phase == PHASE_GAME_OVER);
     g.items[0] = (Item){ .active = true, .type = ITEM_SHIELD, .x = 500.0f, .y = 400.0f };
     g.magnet_time = 3.0f;
     g.shield_ready = true;
     g.skill_energy = 1.0f;
     g.skill_time = 2.0f;
-    kill_player(&g);
+    g.next_item_distance = 1.0f;
     while (g.phase_time < RESTART_DELAY) step(&g, NONE);
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_PLAYING);
@@ -495,8 +498,8 @@ static void test_duck_run_gap(void)
         start.obstacles[1] = start.obstacles[0];
         start.obstacles[1].x += HANGING_W + gap;
         float middle = start.obstacles[1].x - gap / 2.0f;
-        start.coins[0] = (Coin){ true, middle - STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
-        start.coins[1] = (Coin){ true, middle + STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
+        start.coins[0] = (Coin){ .active = true, .x = middle - STAND_COIN_SPACING / 2.0f, .y = GROUND_Y - STAND_COIN_HEIGHT };
+        start.coins[1] = (Coin){ .active = true, .x = middle + STAND_COIN_SPACING / 2.0f, .y = GROUND_Y - STAND_COIN_HEIGHT };
 
         GameState g = start;
         while (g.phase == PHASE_PLAYING && g.obstacles[1].active) step(&g, DUCK);
@@ -572,7 +575,7 @@ static void test_coins(void)
 {
     GameState g = new_run(1);
     clear_world(&g);
-    g.coins[0] = (Coin){ true, PLAYER_X + 20, GROUND_Y - 20 };
+    g.coins[0] = (Coin){ .active = true, .x = PLAYER_X + 20, .y = GROUND_Y - 20 };
     step(&g, NONE);
     CHECK(g.run_coins == 1 && g.progress.coins == 1);
     CHECK(game_take_events(&g) & EVENT_COIN);
@@ -765,6 +768,7 @@ static void test_spawn_rules(void)
     for (uint32_t seed = 1; spawned < 10000; seed++) {
         GameState g = new_run(seed);
         g.invincible_time = 1e6f;
+        g.next_item_distance = 1e30f;           /* 道具另外測，免得磁鐵把金幣吸到障礙上 */
 
         for (int i = 0; i < 60 * 120; i++) {
             static GameState before;
@@ -850,6 +854,343 @@ static void test_spawn_rules(void)
     printf("spawn: roads with 0/1/2/3 holes: %d/%d/%d/%d\n", by_holes[0], by_holes[1], by_holes[2], by_holes[3]);
 }
 
+/* ---------- 地圖道具與角色購買 ---------- */
+
+static int item_count(const GameState *g)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_ITEMS; i++) n += g->items[i].active;
+    return n;
+}
+
+/* 道具：約每 500 公尺一個，只在一般地面，不和障礙、金幣重疊；磁鐵:護盾 在 2:1 到 3:1 之間 */
+static void test_item_spawn(void)
+{
+    int magnets = 0, shields = 0, bad_place = 0, intervals = 0;
+    float total_interval = 0.0f, min_interval = 1e9f, max_interval = 0.0f;
+
+    for (uint32_t seed = 1; seed <= 40; seed++) {
+        GameState g = new_run(seed);
+        g.invincible_time = 1e6f;
+        float last = -1.0f;
+        for (int i = 0; i < 60 * 600; i++) {
+            static GameState before;
+            before = g;
+            /* 不撿道具，才看得出原本的位置 */
+            for (int n = 0; n < MAX_ITEMS; n++) if (g.items[n].active && g.items[n].x < PLAYER_X + 100.0f) g.items[n].active = false;
+            step(&g, NONE);
+            for (int n = 0; n < MAX_ITEMS; n++) {
+                const Item *it = &g.items[n];
+                if (!it->active || before.items[n].active) continue;
+                if (it->type == ITEM_MAGNET) magnets++;
+                else shields++;
+                float at = g.distance / PX_PER_METER;
+                if (last >= 0.0f) {
+                    total_interval += at - last;
+                    min_interval = fminf(min_interval, at - last);
+                    max_interval = fmaxf(max_interval, at - last);
+                    intervals++;
+                }
+                last = at;
+
+                Box box = game_item_box(it);
+                bool bad = it->y != GROUND_Y - PLAYER_STAND_H / 2.0f;
+                for (int k = 0; k < MAX_OBSTACLES; k++) {
+                    const Obstacle *o = &g.obstacles[k];
+                    if (o->active && box.x < o->x + o->w + 20.0f && o->x - 20.0f < box.x + box.w) bad = true;
+                }
+                for (int k = 0; k < MAX_ROADS; k++) {
+                    const Road *rd = &g.roads[k];
+                    if (rd->active && box.x < rd->x + rd->w && rd->x < box.x + box.w) bad = true;
+                }
+                for (int k = 0; k < MAX_COINS; k++) {
+                    const Coin *c = &g.coins[k];
+                    if (c->active && fabsf(c->x - it->x) < ITEM_SIZE && fabsf(c->y - it->y) < ITEM_SIZE) bad = true;
+                }
+                if (bad) bad_place++;
+            }
+        }
+    }
+    CHECK(bad_place == 0);
+    CHECK(intervals > 100);
+    /* 固定刻度：經過上層道路時要等道路結束才放，下一個就會比較近 */
+    CHECK(min_interval > ITEM_INTERVAL_METERS * 0.4f && max_interval < ITEM_INTERVAL_METERS * 1.6f);
+    CHECK(total_interval / (float)intervals < ITEM_INTERVAL_METERS * 1.05f);
+    printf("items: %d spawned, one per %.0f m on average, %.0f to %.0f m apart\n",
+           intervals + 40, total_interval / (float)intervals, min_interval, max_interval);
+
+    /* 比例：讓每個一般障礙後面都放道具，快速取得大量樣本 */
+    magnets = shields = 0;
+    GameState g = new_run(7);
+    g.invincible_time = 1e6f;
+    for (int i = 0; i < 60 * 6000; i++) {
+        g.next_item_distance = -1e30f;
+        static GameState before;
+        before = g;
+        for (int n = 0; n < MAX_ITEMS; n++) if (g.items[n].x < PLAYER_X + 100.0f) g.items[n].active = false;
+        step(&g, NONE);
+        for (int n = 0; n < MAX_ITEMS; n++) {
+            if (!g.items[n].active || before.items[n].active) continue;
+            if (g.items[n].type == ITEM_MAGNET) magnets++;
+            else shields++;
+        }
+    }
+    float ratio = (float)magnets / (float)shields;
+    CHECK(magnets + shields > 1000);
+    CHECK(ratio >= 2.0f && ratio <= 3.0f);
+    printf("items: magnet %d, shield %d, ratio %.2f : 1\n", magnets, shields, ratio);
+}
+
+static void put_item(GameState *g, int slot, ItemType type, float x)
+{
+    g->items[slot] = (Item){ .active = true, .type = type, .x = x, .y = GROUND_Y - PLAYER_STAND_H / 2.0f };
+}
+
+/* 磁鐵：撿到持續一段時間，再撿重新計時；畫面上的金幣都會飛過來，畫面外的不會 */
+static void test_magnet(void)
+{
+    GameState g = new_run(1);
+    clear_world(&g);
+    put_item(&g, 0, ITEM_MAGNET, PLAYER_X + 60.0f);
+    game_take_events(&g);
+    while (g.items[0].active) step(&g, NONE);
+    CHECK(game_take_events(&g) & EVENT_ITEM);
+    CHECK(g.magnet_time > MAGNET_SECONDS - 0.1f);
+    CHECK(item_count(&g) == 0);
+
+    /* 用陣列最後面的欄位：前面的會被地面鋪的金幣重複使用 */
+    Coin *high = &g.coins[MAX_COINS - 1], *far = &g.coins[MAX_COINS - 2], *outside = &g.coins[MAX_COINS - 3];
+    *high = (Coin){ .active = true, .x = 300.0f, .y = 60.0f };                  /* 範圍內的高處，跳不到也吸得到 */
+    *far = (Coin){ .active = true, .x = 900.0f, .y = GROUND_Y - 200.0f };       /* 還在範圍外 */
+    *outside = (Coin){ .active = true, .x = LOGIC_WIDTH + 400.0f, .y = 60.0f }; /* 畫面外 */
+    steps(&g, NONE, 10);
+    CHECK(high->y > 60.0f);                     /* 已經開始飛 */
+    CHECK(far->active && far->y == GROUND_Y - 200.0f);      /* 先停在原處，出現一下才飛 */
+    CHECK(outside->active && outside->y == 60.0f);
+    steps(&g, NONE, 150);
+    CHECK(!high->active && !far->active);
+
+    {
+        /* 磁鐵結束時還在飛的金幣，會飛完被撿到；還沒起飛的留在原處 */
+        GameState h = new_run(1);
+        clear_world(&h);
+        h.magnet_time = 2.0f * TICK;
+        h.coins[0] = (Coin){ .active = true, .x = PLAYER_X + 300.0f, .y = 60.0f };      /* 範圍內，起飛 */
+        h.coins[1] = (Coin){ .active = true, .x = PLAYER_X + 700.0f, .y = 60.0f };      /* 範圍外 */
+        steps(&h, NONE, 2);
+        CHECK(h.magnet_time == 0.0f && h.coins[0].pulled && !h.coins[1].pulled);
+        float flying_y = h.coins[0].y;
+        steps(&h, NONE, 60);
+        CHECK(!h.coins[0].active);
+        CHECK(h.coins[1].active && h.coins[1].y == 60.0f);
+        CHECK(flying_y > 60.0f);
+    }
+
+    steps(&g, NONE, (int)((MAGNET_SECONDS - 3.0f) / TICK));
+    CHECK(g.magnet_time > 0.0f && g.magnet_time < 3.0f);
+    put_item(&g, 0, ITEM_MAGNET, PLAYER_X + 60.0f);         /* 重新計時 */
+    while (g.items[0].active) step(&g, NONE);
+    CHECK(g.magnet_time > MAGNET_SECONDS - 0.1f);
+    steps(&g, NONE, (int)(MAGNET_SECONDS / TICK) + 2);
+    CHECK(g.magnet_time == 0.0f);
+
+    /* 已經生成、還藏著的陷阱，磁鐵一開始就刺出，因為預告的金幣會被吸走 */
+    g = new_run(1);
+    clear_world(&g);
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_TRAP_BELOW, .count = 1, .hidden = 1.0f,
+                                 .x = 800.0f, .y = GROUND_Y - TRAP_H, .w = TRAP_W, .h = TRAP_H, .floor_y = GROUND_Y };
+    g.magnet_time = MAGNET_SECONDS;
+    steps(&g, NONE, 12);
+    CHECK(g.obstacles[0].hidden == 0.0f);
+}
+
+/* 磁鐵：剛撿到就鋪滿畫面上的地面，之後每走一枚金幣的距離就吃到一枚 */
+static void test_magnet_paves_ground(void)
+{
+    GameState g = new_run(3);
+    clear_world(&g);
+    put_item(&g, 0, ITEM_MAGNET, PLAYER_X + 60.0f);
+    while (g.items[0].active) step(&g, NONE);
+
+    int on_ground = 0;
+    for (int i = 0; i < MAX_COINS; i++) on_ground += g.coins[i].active && g.coins[i].y == GROUND_Y - PLAYER_STAND_H / 2.0f;
+    CHECK(on_ground > (int)((LOGIC_WIDTH - PLAYER_X) / COIN_SPACING) * 8 / 10);
+
+    float start = g.distance;
+    int   coins = g.run_coins, gaps = 0, since_last = 0;
+    while (g.magnet_time > 0.0f) {
+        int before = g.run_coins;
+        step(&g, NONE);
+        since_last = g.run_coins > before ? 0 : since_last + 1;
+        if ((float)since_last * TICK * g.speed > 2.0f * COIN_SPACING) gaps++;   /* 超過兩枚的距離沒吃到 */
+    }
+    float steps_taken = (g.distance - start) / COIN_SPACING;
+    CHECK(g.run_coins - coins >= (int)(steps_taken * 0.9f));
+    CHECK(gaps == 0);
+    printf("magnet: %d coins in %.0f s over %.0f coin spacings\n", g.run_coins - coins, MAGNET_SECONDS, steps_taken);
+
+    /* 有障礙的地方不放 */
+    g = new_run(3);
+    clear_world(&g);
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_SMALL, .count = 1, .x = 600.0f,
+                                 .y = GROUND_Y - SMALL_H, .w = SMALL_W, .h = SMALL_H, .floor_y = GROUND_Y };
+    g.magnet_time = MAGNET_SECONDS;
+    for (int i = 0; i < 30; i++) {
+        g.obstacles[1] = g.obstacles[0];
+        g.obstacles[1].x = LOGIC_WIDTH - 20.0f;     /* 剛出現在右邊的障礙 */
+        step(&g, NONE);
+    }
+    CHECK(!coin_touches_obstacle(&g));
+}
+
+/* 磁鐵期間：沒有陷阱，每個一般障礙後面都有金幣，道路上下層都有金幣 */
+static void test_magnet_spawns(void)
+{
+    int ground = 0, ground_with_coins = 0, traps = 0, roads = 0, roads_both = 0;
+    for (uint32_t seed = 1; seed <= 20; seed++) {
+        GameState g = new_run(seed);
+        g.invincible_time = 1e6f;
+        g.next_item_distance = 1e30f;
+        for (int i = 0; i < 60 * 240; i++) {
+            static GameState before;
+            g.magnet_time = 1e6f;
+            /* 金幣先移走再比較，才分得出新生成的 */
+            for (int n = 0; n < MAX_COINS; n++) g.coins[n].active = false;
+            before = g;
+            step(&g, NONE);
+            bool new_road = false, new_ground = false;
+            for (int n = 0; n < MAX_ROADS; n++) new_road |= g.roads[n].active && !before.roads[n].active;
+            for (int n = 0; n < MAX_OBSTACLES; n++) {
+                const Obstacle *o = &g.obstacles[n];
+                if (!o->active || before.obstacles[n].active) continue;
+                if (is_trap(o)) traps++;
+                if (o->floor_y == GROUND_Y && o->type < OBSTACLE_SPIKE && !new_road) new_ground = true;
+            }
+            for (int n = 0; n < MAX_COINS; n++) {     /* 地面鋪的金幣另外測，這裡只看生成的 */
+                if (g.coins[n].active && !before.coins[n].active && g.coins[n].x <= LOGIC_WIDTH) g.coins[n].active = false;
+            }
+            if (new_road) {
+                roads++;
+                if (road_coin_layers(&before, &g) == 3) roads_both++;
+            } else if (new_ground) {
+                ground++;
+                if (new_coins(&before, &g) > 0) ground_with_coins++;
+            }
+        }
+    }
+    CHECK(traps == 0);
+    CHECK(ground > 100 && ground_with_coins == ground);
+    CHECK(roads > 10 && roads_both == roads);
+    printf("magnet: %d ground spawns and %d roads, all with coins\n", ground, roads);
+}
+
+/* 護盾：撿到後擋下一次碰撞，之後無敵一下；最多一層；用完再撞就結束 */
+static void test_shield(void)
+{
+    GameState g = new_run(1);
+    clear_world(&g);
+    put_item(&g, 0, ITEM_SHIELD, PLAYER_X + 60.0f);
+    put_item(&g, 1, ITEM_SHIELD, PLAYER_X + 200.0f);
+    while (g.items[0].active) step(&g, NONE);
+    CHECK(g.shield_ready);
+    while (g.items[1].active) step(&g, NONE);
+    CHECK(g.shield_ready);                      /* 第二個沒有效果 */
+
+    /* 撞上一面牆：護盾擋下，穿過去 */
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_WALL, .count = 1, .x = PLAYER_X + 100.0f,
+                                 .w = WALL_W, .h = GROUND_Y, .floor_y = GROUND_Y };
+    game_take_events(&g);
+    steps(&g, NONE, 30);
+    CHECK(g.phase == PHASE_PLAYING);
+    CHECK(!g.shield_ready);
+    CHECK(game_take_events(&g) & EVENT_SHIELD);
+    steps(&g, NONE, 60);
+    CHECK(g.phase == PHASE_PLAYING && g.invincible_time == 0.0f);
+
+    g.obstacles[1] = (Obstacle){ .active = true, .type = OBSTACLE_SMALL, .count = 1, .x = PLAYER_X + 100.0f,
+                                 .y = GROUND_Y - SMALL_H, .w = SMALL_W, .h = SMALL_H, .floor_y = GROUND_Y };
+    steps(&g, NONE, 30);
+    CHECK(g.phase == PHASE_GAME_OVER);
+}
+
+/* 跑到 meters 公尺後撞到障礙，結束這一局 */
+static void run_to(GameState *g, int meters)
+{
+    clear_world(g);
+    g->distance = (float)meters * PX_PER_METER + 1.0f;
+    step(g, NONE);
+    kill_player(g);
+    while (g->phase_time < RESTART_DELAY) step(g, NONE);
+}
+
+/* 角色：單局最高分達到門檻才解鎖，未解鎖的不能選；解鎖不會自動改用；重玩後仍保留 */
+static void test_unlock_characters(void)
+{
+    GameState g;
+    game_init(&g, 1);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_CHARACTER);
+    step(&g, DOWN);                             /* B 還沒解鎖 */
+    game_take_events(&g);
+    step(&g, CONFIRM);
+    CHECK(game_take_events(&g) & EVENT_DENIED);
+    CHECK(g.progress.character_selected == CHARACTER_A);
+    step(&g, BACK);
+
+    g.progress.coins = 1000;                    /* 金幣買不到角色 */
+    step(&g, UP);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_PLAYING);
+    run_to(&g, UNLOCK_METERS_B - 1);            /* 差一公尺 */
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A) && g.new_unlocks == 0);
+    CHECK(g.progress.coins >= 1000);
+
+    step(&g, CONFIRM);                          /* 再玩一局，跑到門檻 */
+    CHECK(g.phase == PHASE_PLAYING && g.new_unlocks == 0);
+    game_take_events(&g);
+    run_to(&g, UNLOCK_METERS_B);
+    CHECK(game_take_events(&g) & EVENT_UNLOCK);
+    CHECK(g.new_unlocks == (1u << CHARACTER_B));
+    CHECK(g.progress.characters_unlocked & (1u << CHARACTER_B));
+    CHECK(!(g.progress.characters_unlocked & (1u << CHARACTER_C)));
+    CHECK(g.progress.character_selected == CHARACTER_A);   /* 不自動改用 */
+
+    step(&g, CONFIRM);                          /* 下一局沒有新解鎖，B 仍在 */
+    run_to(&g, 10);
+    CHECK(g.new_unlocks == 0 && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+
+    step(&g, BACK);                             /* 到角色畫面選 B */
+    CHECK(g.phase == PHASE_MENU);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.progress.character_selected == CHARACTER_B);
+    step(&g, DOWN);                             /* C 還不行 */
+    step(&g, CONFIRM);
+    CHECK(g.progress.character_selected == CHARACTER_B);
+
+    /* 一局跑到 C 的門檻，B 和 C 同時解鎖 */
+    game_init(&g, 2);
+    step(&g, CONFIRM);
+    run_to(&g, UNLOCK_METERS_C);
+    CHECK(g.new_unlocks == ((1u << CHARACTER_B) | (1u << CHARACTER_C)));
+
+    /* 從暫停回主畫面也算一局結束 */
+    game_init(&g, 3);
+    step(&g, CONFIRM);
+    clear_world(&g);
+    g.distance = (float)UNLOCK_METERS_B * PX_PER_METER + 1.0f;
+    step(&g, NONE);
+    step(&g, PAUSE);
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+
+    CHECK(shop_unlock_meters(CHARACTER_A) == 0 && shop_unlock_meters(CHARACTER_C) == UNLOCK_METERS_C);
+    CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);
+}
+
 /* ---------- 自動玩家：能一直活著，代表每組障礙都躲得過 ---------- */
 
 typedef enum { ROUTE_LOWER, ROUTE_UPPER, ROUTE_MIXED, ROUTE_COUNT } Route;
@@ -910,14 +1251,21 @@ static void test_bot_survives(void)
     static const char *names[ROUTE_COUNT] = { "lower", "upper", "mixed" };
 
     for (Route route = 0; route < ROUTE_COUNT; route++) {
-        int deaths = 0, coins = 0, upper_ticks = 0, ticks = 0;
+        int deaths = 0, coins = 0, upper_ticks = 0, ticks = 0, shield_hits = 0, items = 0, picked = 0;
         for (uint32_t seed = 1; seed <= 100; seed++) {
             GameState g = new_run(seed);
+            float next_item = g.next_item_distance;
             for (int i = 0; i < 60 * 180 && g.phase == PHASE_PLAYING; i++) {
                 step(&g, bot(&g, route));
                 ticks++;
                 if (g.player.on_ground && g.player.y != GROUND_Y) upper_ticks++;
+                unsigned events = game_take_events(&g);
+                if (events & EVENT_SHIELD) shield_hits++;       /* 撞到了，只是被護盾擋下 */
+                if (events & EVENT_ITEM) picked++;
+                if (g.next_item_distance != next_item) items++;     /* 剛放了一個道具 */
+                next_item = g.next_item_distance;
             }
+            for (int n = 0; n < MAX_ITEMS; n++) items -= g.items[n].active;    /* 還沒到玩家面前的不算 */
             if (g.phase != PHASE_PLAYING) {
                 deaths++;
                 printf("bot died: %s route, seed %u at %d m, speed %.0f\n",
@@ -926,6 +1274,9 @@ static void test_bot_survives(void)
             coins += g.run_coins;
         }
         CHECK(deaths == 0);
+        CHECK(shield_hits == 0);
+        CHECK(picked >= items * 9 / 10);        /* 道具放在一般地面，照常跑就撿得到 */
+        printf("bot %s: picked %d of %d items\n", names[route], picked, items);
         CHECK((upper_ticks > 0) == (route != ROUTE_LOWER));
         printf("bot %s: 100 runs of 180 s, %d deaths, %.0f coins per minute, %.0f%% of time on upper road\n",
                names[route], deaths, (float)coins / ((float)ticks * TICK / 60.0f), 100.0f * (float)upper_ticks / (float)ticks);
@@ -949,6 +1300,12 @@ int main(void)
     test_actions();
     test_traps();
     test_wall();
+    test_item_spawn();
+    test_magnet();
+    test_magnet_paves_ground();
+    test_magnet_spawns();
+    test_shield();
+    test_unlock_characters();
     test_duck_run_gap();
     test_road_holes();
     test_never_inside_road();
