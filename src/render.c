@@ -148,7 +148,6 @@ static void draw_menu(const GameState *g)
     static const char *labels[MENU_COUNT] = {
         [MENU_START]     = "START",
         [MENU_CHARACTER] = "CHARACTERS",
-        [MENU_SHOP]      = "SHOP",
         [MENU_QUIT]      = "QUIT",
     };
 
@@ -165,42 +164,77 @@ static void draw_menu(const GameState *g)
     text_center("UP / DOWN: select     ENTER or SPACE: confirm", 480, 20, INK);
 }
 
+/* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
 typedef struct {
-    const char *name, *note;
-} ListRow;
+    const char *name;
+    Color       color;          /* 方塊版的代表色，M4 換成角色圖片 */
+    int         price;
+    const char *skill;
+    const char *lines[3];
+} CharacterInfo;
 
-static void draw_list(const GameState *g, const char *title, const ListRow *rows, int count)
+static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
+    [CHARACTER_A] = { "Character A", {  49, 130, 206, 255 }, 0,
+                      "No skill", { "The classic runner.", "", "" } },
+    [CHARACTER_B] = { "Character B", {  56, 161, 105, 255 }, PRICE_CHARACTER_B,
+                      "Skill: Coin Touch", { "Turns obstacles into coins", "for a while.",
+                                             "Also pulls in coins like a magnet." } },
+    [CHARACTER_C] = { "Character C", { 214,  63, 140, 255 }, PRICE_CHARACTER_C,
+                      "Skill: Dash", { "Invincible: flies forward fast through",
+                                       "every obstacle. No control while dashing.",
+                                       "Also pulls in coins like a magnet." } },
+};
+
+static const char *character_status(const GameState *g, int id)
 {
-    draw_wallet(g);
-    text_center(title, 60, 50, INK);
-    for (int i = 0; i < count; i++) {
-        int y = 170 + i * 60;
-        Rectangle frame = { LOGIC_WIDTH / 2.0f - 240.0f, (float)y - 12.0f, 480.0f, 48.0f };
-        DrawRectangleLinesEx(frame, 2.0f, MUTED);
-        DrawText(rows[i].name, LOGIC_WIDTH / 2 - 220, y, 24, INK);
-        text_right(rows[i].note, LOGIC_WIDTH / 2 + 220, y, 24, MUTED);
-    }
-    text_center("Coming soon", 390, 24, ACCENT);     /* TODO(M2) */
-    text_center("ESC: back", 480, 20, INK);
+    if (id == (int)g->progress.character_selected) return "In use";
+    if (g->progress.characters_unlocked & (1u << id)) return "Owned";
+    return TextFormat("%d coins", CHARACTERS[id].price);
+}
+
+/* 預覽框：M4 換成角色的跑步動畫 */
+static void draw_preview(const CharacterInfo *c, Rectangle frame)
+{
+    DrawRectangleRec(frame, RAYWHITE);
+    DrawRectangleLinesEx(frame, 2.0f, MUTED);
+    float floor = frame.y + frame.height - 40.0f;
+    DrawRectangleRec((Rectangle){ frame.x + 2.0f, floor, frame.width - 4.0f, 38.0f }, GROUND);
+
+    /* 站立外觀放大 2 倍 */
+    float w = PLAYER_STAND_W * 2.0f, h = PLAYER_STAND_H * 2.0f;
+    float x = frame.x + (frame.width - w) / 2.0f;
+    DrawRectangleRec((Rectangle){ x, floor - h, w, h }, c->color);
+    DrawRectangleRec((Rectangle){ x + w - 28.0f, floor - h + 16.0f, 12.0f, 12.0f }, RAYWHITE);
 }
 
 static void draw_characters(const GameState *g)
 {
-    ListRow rows[CHARACTER_COUNT] = {
-        [CHARACTER_A] = { "Character A", "Selected" },
-        [CHARACTER_B] = { "Character B", TextFormat("%d coins", PRICE_CHARACTER_B) },
-        [CHARACTER_C] = { "Character C", TextFormat("%d coins", PRICE_CHARACTER_C) },
-    };
-    draw_list(g, "CHARACTERS", rows, CHARACTER_COUNT);
-}
+    const int list_x = 60, list_w = 330;
+    const int info_x = 430, info_w = 470;
+    int cursor = g->character_cursor;
+    const CharacterInfo *c = &CHARACTERS[cursor];
 
-static void draw_shop(const GameState *g)
-{
-    ListRow rows[] = {
-        { "Magnet", TextFormat("%d coins", PRICE_MAGNET) },
-        { "Shield", TextFormat("%d coins", PRICE_SHIELD) },
-    };
-    draw_list(g, "SHOP", rows, 2);
+    draw_wallet(g);
+    text_center("CHARACTERS", 40, 50, INK);
+
+    for (int i = 0; i < CHARACTER_COUNT; i++) {
+        int y = 130 + i * 70;
+        Rectangle row = { (float)list_x, (float)y, (float)list_w, 56.0f };
+        if (i == cursor) DrawRectangleRec(row, PLAYER);
+        else DrawRectangleLinesEx(row, 2.0f, MUTED);
+        if (i == cursor) DrawRectangle(list_x + 12, y + 12, 24, 32, RAYWHITE);  /* 和選取底色同色時才看得見 */
+        DrawRectangle(list_x + 14, y + 14, 20, 28, CHARACTERS[i].color);
+        Color text = i == cursor ? RAYWHITE : INK;
+        DrawText(CHARACTERS[i].name, list_x + 46, y + 17, 22, text);
+        text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, i == cursor ? RAYWHITE : MUTED);
+    }
+
+    draw_preview(c, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
+    DrawText(c->skill, info_x, 318, 26, ACCENT);
+    for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
+    if (cursor != CHARACTER_A) DrawText("Charge by running, then press X.", info_x, 440, 18, MUTED);
+
+    text_center("UP / DOWN: browse     ENTER: buy / use (coming soon)     ESC: back", 495, 18, INK);
 }
 
 static void draw_overlay(const char *title, const char *detail, const char *hint)
@@ -223,7 +257,6 @@ void render_draw(const GameState *g)
     switch (g->phase) {
     case PHASE_MENU:      draw_menu(g); break;
     case PHASE_CHARACTER: draw_characters(g); break;
-    case PHASE_SHOP:      draw_shop(g); break;
     case PHASE_PLAYING:
         draw_world(g);
         draw_hud(g);

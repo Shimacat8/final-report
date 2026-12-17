@@ -67,7 +67,6 @@ static void test_init(void)
     CHECK(g.phase == PHASE_MENU);
     CHECK(g.menu_cursor == MENU_START);
     CHECK(g.progress.coins == 0 && g.progress.high_score == 0);
-    CHECK(g.progress.item_selected == ITEM_NONE);
     CHECK(g.progress.characters_unlocked & (1u << g.progress.character_selected));
     CHECK(g.rng != 0);
 }
@@ -97,18 +96,32 @@ static void test_menu(void)
     step(&g, BACK);
     CHECK(g.phase == PHASE_MENU);
 
-    step(&g, DOWN);
-    step(&g, CONFIRM);
-    CHECK(g.phase == PHASE_SHOP);
-    step(&g, BACK);
-    CHECK(g.phase == PHASE_MENU);
-
     step(&g, BACK);                             /* 主畫面按 ESC 不會離開 */
     CHECK(g.phase == PHASE_MENU && !g.quit_requested);
 
     step(&g, DOWN);
     step(&g, CONFIRM);
     CHECK(g.quit_requested);
+}
+
+static void test_character_screen(void)
+{
+    GameState g;
+    game_init(&g, 1);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_CHARACTER);
+    CHECK(g.character_cursor == (int)g.progress.character_selected);
+
+    step(&g, DOWN);
+    CHECK(g.character_cursor == CHARACTER_B);
+    step(&g, UP);
+    step(&g, UP);
+    CHECK(g.character_cursor == CHARACTER_C);   /* 上下循環 */
+    step(&g, (GameInput){ .jump_pressed = true, .menu_up_pressed = true });   /* ↑ 鍵 */
+    CHECK(g.character_cursor == CHARACTER_B && g.phase == PHASE_CHARACTER);
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU && g.menu_cursor == MENU_CHARACTER);
 }
 
 static void test_start_key_does_not_jump(void)
@@ -829,6 +842,7 @@ int main(void)
     test_init();
     test_take_events_clears();
     test_menu();
+    test_character_screen();
     test_start_key_does_not_jump();
     test_jump();
     test_fast_fall();
