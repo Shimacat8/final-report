@@ -44,7 +44,8 @@ enum {
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
     EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
-    EVENT_UNLOCK    = 1 << 11   /* 一局結束時解鎖了新角色 */
+    EVENT_UNLOCK    = 1 << 11,  /* 一局結束時解鎖了新角色 */
+    EVENT_KNOCK     = 1 << 12   /* C 衝刺時撞飛障礙 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -84,6 +85,10 @@ typedef struct {
     float        x, y, w, h;    /* 整組的左上角與大小 */
     float        hidden;        /* 陷阱用：1 完全藏著，0 完全刺出；其他障礙固定為 0 */
     float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
+    bool         knocked;       /* 被 C 的衝刺撞飛，不再碰撞，飛出畫面就消失 */
+    float        vx, vy;        /* 撞飛時的速度（畫面座標，不跟著捲動），px/s */
+    float        angle;         /* 撞飛時的旋轉角度，度 */
+    float        spin;          /* 旋轉速度，度/s */
 } Obstacle;
 
 /* 上層道路的一段路面。實心，從下層往上跳會頂到底部。
@@ -165,7 +170,7 @@ Box game_obstacle_box(const Obstacle *o);
 /* 道具的範圍 */
 Box game_item_box(const Item *item);
 
-/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
+/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。被撞飛的不算。 */
 bool game_wall_armed(const GameState *g, const Obstacle *o);
 
 /* 角色技能的持續秒數，沒有技能（A）時為 0。能量條顯示剩餘時間用。 */

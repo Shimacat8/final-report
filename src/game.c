@@ -123,7 +123,7 @@ Box game_obstacle_box(const Obstacle *o)
 bool game_wall_armed(const GameState *g, const Obstacle *o)
 {
     (void)g;
-    return o->active && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
+    return o->active && !o->knocked && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
 }
 
 /* 按一次打破最近的一面牆；牆還沒出現在畫面上時按沒有效果。 */
@@ -152,7 +152,7 @@ static bool hits_obstacle(const GameState *g)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
+        if (o->active && !o->knocked && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
     }
     return false;
 }
@@ -711,6 +711,17 @@ static void update_player(GameState *g, const GameInput *in, float dt)
     p->ducking = p->on_ground && in->duck_held;
 }
 
+/* 被撞飛的障礙：拋物線往右上飛並旋轉，離開畫面就消失 */
+static void fly_knocked(Obstacle *o, float dt)
+{
+    o->x += o->vx * dt;
+    o->y += o->vy * dt + 0.5f * KNOCK_GRAVITY * dt * dt;
+    o->vy += KNOCK_GRAVITY * dt;
+    o->angle += o->spin * dt;
+    float reach = o->w > o->h ? o->w : o->h;       /* 旋轉後最多伸出這麼遠 */
+    if (o->x - reach > LOGIC_WIDTH || o->y - reach > LOGIC_HEIGHT) o->active = false;
+}
+
 static void update_world(GameState *g, float dt)
 {
     g->speed += SPEED_GAIN * dt;
@@ -725,6 +736,10 @@ static void update_world(GameState *g, float dt)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
+        if (o->knocked) {
+            fly_knocked(o, dt);
+            continue;
+        }
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
         /* 磁鐵期間預告的金幣會被吸走，已經生成的陷阱直接刺出 */
@@ -762,7 +777,7 @@ static void convert_on_screen(GameState *g)
 {
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (o->active && o->x < LOGIC_WIDTH) obstacle_to_coins(g, o);
+        if (o->active && !o->knocked && o->x < LOGIC_WIDTH) obstacle_to_coins(g, o);
     }
 }
 
@@ -779,6 +794,23 @@ static void update_dash(GameState *g, float dt)
     else p->y += p->y > target ? -move : move;
 }
 
+/* C 衝刺時經過的障礙都被撞飛。C 飛在高處，所以玩家所在的整條垂直範圍（從畫面頂端到地面）
+ * 都算撞到，地面上矮的障礙也會飛走。 */
+static void knock_obstacles(GameState *g)
+{
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        Obstacle *o = &g->obstacles[i];
+        if (!o->active || o->knocked || o->x >= PLAYER_X + PLAYER_STAND_W || o->x + o->w <= PLAYER_X) continue;
+        o->knocked = true;
+        o->hidden = 0.0f;                           /* 藏著的陷阱整個飛出來 */
+        o->vx = KNOCK_SPEED_X * (1.0f + KNOCK_RANDOM * rng_float(g));
+        o->vy = -KNOCK_SPEED_Y * (1.0f + KNOCK_RANDOM * rng_float(g));
+        o->angle = 0.0f;
+        o->spin = KNOCK_SPIN * (1.0f + KNOCK_RANDOM * rng_float(g)) * (rng_float(g) < 0.5f ? -1.0f : 1.0f);
+        g->events |= EVENT_KNOCK;
+    }
+}
+
 /* C 衝刺結束：開始落下。落地的位置到落地後 DASH_SAFE_SECONDS 內的障礙先變成金幣，
  * 之後的生成也排在這段之後，避免一落地就撞上。落在上層路面或洞裡都交給一般的落下處理。 */
 static void end_dash(GameState *g)
@@ -791,7 +823,7 @@ static void end_dash(GameState *g)
     float safe_x = PLAYER_X + PLAYER_STAND_W + g->speed * (fall + DASH_SAFE_SECONDS);
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (o->active && o->x < safe_x && o->x + o->w > PLAYER_X) obstacle_to_coins(g, o);
+        if (o->active && !o->knocked && o->x < safe_x && o->x + o->w > PLAYER_X) obstacle_to_coins(g, o);
     }
     if (g->spawn_distance < safe_x - LOGIC_WIDTH) g->spawn_distance = safe_x - LOGIC_WIDTH;
 }
@@ -839,7 +871,10 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
     bool had_magnet = magnet_on(g);
     collect_items(g);
     update_skill(g, g->distance - from, dt);
-    if (game_dashing(g)) update_dash(g, 0.0f);      /* 剛發動：放開地面，這一刻就不會被撞 */
+    if (game_dashing(g)) {
+        update_dash(g, 0.0f);                       /* 剛發動：放開地面，這一刻就不會被撞 */
+        knock_obstacles(g);
+    }
     if (magnet_on(g) && !had_magnet) pave_screen(g);
     if (game_skill_active(g) && g->progress.character_selected == CHARACTER_B) convert_on_screen(g);
     pull_coins(g, dt, magnet_on(g));

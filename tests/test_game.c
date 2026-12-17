@@ -1343,8 +1343,36 @@ static void test_skill_c(void)
     g.obstacles[1] = (Obstacle){ .active = true, .type = OBSTACLE_HANGING, .count = 1, .x = PLAYER_X + 200.0f,
                                  .y = 0.0f, .w = HANGING_W, .h = GROUND_Y - FLYING_MID, .floor_y = GROUND_Y };
     g.obstacles[2] = (Obstacle){ .active = true, .count = 1, .x = PLAYER_X, .y = dash_y - 60.0f, .w = 80.0f, .h = 80.0f };
+    game_take_events(&g);
     steps(&g, JUMP, 40);
     CHECK(g.phase == PHASE_PLAYING && game_dashing(&g));
+    CHECK(game_take_events(&g) & EVENT_KNOCK);
+    for (int i = 0; i < 3; i++) CHECK(!g.obstacles[i].active || g.obstacles[i].knocked);
+
+    /* 經過的障礙都被撞飛，地面上矮的（身體碰不到）也算：往右上飛、旋轉，飛出畫面就消失。
+     * 被撞飛的牆不能再破。 */
+    clear_world(&g);
+    g.obstacles[0] = ground_block(PLAYER_X + 60.0f);
+    g.obstacles[1] = make_wall(PLAYER_X + 150.0f);
+    g.obstacles[2] = ground_block(PLAYER_X + 400.0f);
+    float wall_y = g.obstacles[1].y;
+    game_take_events(&g);
+    for (int i = 0; i < 60 && !g.obstacles[1].knocked; i++) step(&g, NONE);
+    CHECK(g.obstacles[0].knocked && g.obstacles[1].knocked && !g.obstacles[2].knocked);
+    CHECK(game_take_events(&g) & EVENT_KNOCK);
+    CHECK(!game_wall_armed(&g, &g.obstacles[1]));
+    float wall_x = g.obstacles[1].x;
+    steps(&g, NONE, 6);
+    CHECK(g.obstacles[1].x > wall_x && g.obstacles[1].y < wall_y && g.obstacles[1].angle != 0.0f);
+    int  flying = 0;
+    bool later = false;                                 /* 還在衝刺，後面的也會撞到 */
+    while ((g.obstacles[0].active || g.obstacles[1].active || g.obstacles[2].active) && flying++ < 180) {
+        step(&g, NONE);
+        later = later || g.obstacles[2].knocked;
+    }
+    CHECK(later);
+    CHECK(!g.obstacles[0].active && !g.obstacles[1].active && !g.obstacles[2].active);
+    CHECK(g.phase == PHASE_PLAYING);
 
     /* 快結束時：落地範圍內的障礙變成金幣，範圍外的留著 */
     clear_world(&g);
@@ -1365,7 +1393,12 @@ static void test_skill_c(void)
     int ticks = 0;
     while (!g.player.on_ground && ticks++ < 120) step(&g, NONE);
     CHECK(g.player.on_ground && g.player.y == GROUND_Y);
-    steps(&g, NONE, (int)(DASH_SAFE_SECONDS / TICK) - 2);
+    g.obstacles[5] = ground_block(PLAYER_X + 5.0f);     /* 還在飛的撞飛障礙不會撞到人 */
+    g.obstacles[5].knocked = true;
+    step(&g, NONE);
+    CHECK(g.phase == PHASE_PLAYING);
+    g.obstacles[5].active = false;
+    steps(&g, NONE, (int)(DASH_SAFE_SECONDS / TICK) - 3);
     CHECK(g.phase == PHASE_PLAYING);
     game_take_events(&g);
     step(&g, JUMP);

@@ -145,6 +145,16 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     }
 }
 
+/* 被 C 撞飛的障礙（方塊版，M4 換成正式的圖）：整組當成一塊，繞中心旋轉 */
+static void draw_knocked(const Obstacle *o, const Color *colors)
+{
+    Color color = o->type == OBSTACLE_WALL ? WALL
+                : o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE ? FLYER
+                : colors[o->type];
+    Rectangle r = { o->x + o->w / 2.0f, o->y + o->h / 2.0f, o->w, o->h };
+    DrawRectanglePro(r, (Vector2){ o->w / 2.0f, o->h / 2.0f }, o->angle, color);
+}
+
 /* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
 static void draw_skill_effect(const GameState *g, Box p, Color body)
 {
@@ -172,7 +182,7 @@ static void draw_skill_effect(const GameState *g, Box p, Color body)
 
 static void draw_world(const GameState *g)
 {
-    const Color colors[] = {
+    const Color colors[OBSTACLE_TYPE_COUNT] = {
         [OBSTACLE_SMALL]   = PLANT,
         [OBSTACLE_LARGE]   = PLANT,
         [OBSTACLE_FLYING]  = FLYER,
@@ -205,6 +215,10 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
+        if (o->knocked) {
+            draw_knocked(o, colors);
+            continue;
+        }
         if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
             draw_trap(o);
             continue;
