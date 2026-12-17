@@ -26,6 +26,10 @@ static void read_input(GameInput *in)
     in->menu_up_pressed   |= up;
     in->menu_down_pressed |= IsKeyPressed(KEY_DOWN);
     in->confirm_pressed   |= space || IsKeyPressed(KEY_ENTER);
+    for (int i = 0; i < WALL_KEY_COUNT; i++) {
+        /* raylib 的字母鍵代碼就是大寫字母的 ASCII 碼 */
+        if (IsKeyPressed(WALL_KEY_NAMES[i])) in->wall_keys_pressed |= 1u << i;
+    }
 
     in->jump_held = IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_UP);
     in->duck_held = IsKeyDown(KEY_DOWN);

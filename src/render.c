@@ -14,6 +14,8 @@ static const Color FLYER     = { 197,  48,  48, 255 };
 static const Color EITHER    = { 128,  90, 213, 255 };   /* 可蹲可跳 */
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
+static const Color WALL      = { 160,  98,  72, 255 };
+static const Color MORTAR    = { 120,  70,  52, 255 };
 
 bool render_init(void)
 {
@@ -75,6 +77,30 @@ static void draw_trap(const Obstacle *o)
     }
 }
 
+/* 磚牆，中間是按鍵提示：進入時限後閃爍，之前以灰色顯示 */
+static void draw_wall(const GameState *g, const Obstacle *o)
+{
+    DrawRectangleRec((Rectangle){ o->x, o->y, o->w, o->h }, WALL);
+    for (int row = 0; (float)row * 20.0f < o->h; row++) {
+        float y = o->y + (float)row * 20.0f;
+        DrawRectangleRec((Rectangle){ o->x, y, o->w, 2.0f }, MORTAR);
+        float joint = o->x + (row % 2 ? o->w / 2.0f : o->w / 4.0f);
+        DrawRectangleRec((Rectangle){ joint, y, 2.0f, 20.0f }, MORTAR);
+    }
+
+    const float size = 40.0f;
+    Rectangle key = { o->x + (o->w - size) / 2.0f, GROUND_Y - PLAYER_STAND_H - 60.0f, size, size };
+    bool armed = game_wall_armed(g, o);
+    bool lit = armed && (int)(g->phase_time * 10.0f) % 2 == 0;
+    Color fill = !armed ? GROUND : lit ? ACCENT : RAYWHITE;
+    Color ink = !armed ? MUTED : lit ? RAYWHITE : INK;
+
+    DrawRectangleRec(key, fill);
+    DrawRectangleLinesEx(key, 3.0f, ink);
+    char name[2] = { WALL_KEY_NAMES[o->key], '\0' };
+    DrawText(name, (int)(key.x + (size - (float)MeasureText(name, 30)) / 2.0f), (int)key.y + 6, 30, ink);
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[] = {
@@ -112,6 +138,10 @@ static void draw_world(const GameState *g)
         if (!o->active) continue;
         if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
             draw_trap(o);
+            continue;
+        }
+        if (o->type == OBSTACLE_WALL) {
+            draw_wall(g, o);
             continue;
         }
         if (o->type == OBSTACLE_SPIKE) {
