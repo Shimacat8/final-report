@@ -498,8 +498,8 @@ static void test_duck_run_gap(void)
         start.obstacles[1] = start.obstacles[0];
         start.obstacles[1].x += HANGING_W + gap;
         float middle = start.obstacles[1].x - gap / 2.0f;
-        start.coins[0] = (Coin){ true, middle - STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
-        start.coins[1] = (Coin){ true, middle + STAND_COIN_SPACING / 2.0f, GROUND_Y - STAND_COIN_HEIGHT };
+        start.coins[0] = (Coin){ .active = true, .x = middle - STAND_COIN_SPACING / 2.0f, .y = GROUND_Y - STAND_COIN_HEIGHT };
+        start.coins[1] = (Coin){ .active = true, .x = middle + STAND_COIN_SPACING / 2.0f, .y = GROUND_Y - STAND_COIN_HEIGHT };
 
         GameState g = start;
         while (g.phase == PHASE_PLAYING && g.obstacles[1].active) step(&g, DUCK);
@@ -575,7 +575,7 @@ static void test_coins(void)
 {
     GameState g = new_run(1);
     clear_world(&g);
-    g.coins[0] = (Coin){ true, PLAYER_X + 20, GROUND_Y - 20 };
+    g.coins[0] = (Coin){ .active = true, .x = PLAYER_X + 20, .y = GROUND_Y - 20 };
     step(&g, NONE);
     CHECK(g.run_coins == 1 && g.progress.coins == 1);
     CHECK(game_take_events(&g) & EVENT_COIN);
@@ -958,14 +958,33 @@ static void test_magnet(void)
     CHECK(g.magnet_time > MAGNET_SECONDS - 0.1f);
     CHECK(item_count(&g) == 0);
 
-    g.coins[0] = (Coin){ true, 300.0f, 60.0f };             /* 高處，跳不到 */
-    g.coins[1] = (Coin){ true, 900.0f, GROUND_Y - 200.0f };
-    g.coins[2] = (Coin){ true, LOGIC_WIDTH + 400.0f, 60.0f }; /* 畫面外 */
-    int before = g.progress.coins;
-    steps(&g, NONE, 60);
-    CHECK(!g.coins[0].active && !g.coins[1].active);
-    CHECK(g.coins[2].active && g.coins[2].y == 60.0f);
-    CHECK(g.progress.coins == before + 2);
+    /* 用陣列最後面的欄位：前面的會被地面鋪的金幣重複使用 */
+    Coin *high = &g.coins[MAX_COINS - 1], *far = &g.coins[MAX_COINS - 2], *outside = &g.coins[MAX_COINS - 3];
+    *high = (Coin){ .active = true, .x = 300.0f, .y = 60.0f };                  /* 範圍內的高處，跳不到也吸得到 */
+    *far = (Coin){ .active = true, .x = 900.0f, .y = GROUND_Y - 200.0f };       /* 還在範圍外 */
+    *outside = (Coin){ .active = true, .x = LOGIC_WIDTH + 400.0f, .y = 60.0f }; /* 畫面外 */
+    steps(&g, NONE, 10);
+    CHECK(high->y > 60.0f);                     /* 已經開始飛 */
+    CHECK(far->active && far->y == GROUND_Y - 200.0f);      /* 先停在原處，出現一下才飛 */
+    CHECK(outside->active && outside->y == 60.0f);
+    steps(&g, NONE, 150);
+    CHECK(!high->active && !far->active);
+
+    {
+        /* 磁鐵結束時還在飛的金幣，會飛完被撿到；還沒起飛的留在原處 */
+        GameState h = new_run(1);
+        clear_world(&h);
+        h.magnet_time = 2.0f * TICK;
+        h.coins[0] = (Coin){ .active = true, .x = PLAYER_X + 300.0f, .y = 60.0f };      /* 範圍內，起飛 */
+        h.coins[1] = (Coin){ .active = true, .x = PLAYER_X + 700.0f, .y = 60.0f };      /* 範圍外 */
+        steps(&h, NONE, 2);
+        CHECK(h.magnet_time == 0.0f && h.coins[0].pulled && !h.coins[1].pulled);
+        float flying_y = h.coins[0].y;
+        steps(&h, NONE, 60);
+        CHECK(!h.coins[0].active);
+        CHECK(h.coins[1].active && h.coins[1].y == 60.0f);
+        CHECK(flying_y > 60.0f);
+    }
 
     steps(&g, NONE, (int)((MAGNET_SECONDS - 3.0f) / TICK));
     CHECK(g.magnet_time > 0.0f && g.magnet_time < 3.0f);
@@ -983,6 +1002,45 @@ static void test_magnet(void)
     g.magnet_time = MAGNET_SECONDS;
     steps(&g, NONE, 12);
     CHECK(g.obstacles[0].hidden == 0.0f);
+}
+
+/* 磁鐵：剛撿到就鋪滿畫面上的地面，之後每走一枚金幣的距離就吃到一枚 */
+static void test_magnet_paves_ground(void)
+{
+    GameState g = new_run(3);
+    clear_world(&g);
+    put_item(&g, 0, ITEM_MAGNET, PLAYER_X + 60.0f);
+    while (g.items[0].active) step(&g, NONE);
+
+    int on_ground = 0;
+    for (int i = 0; i < MAX_COINS; i++) on_ground += g.coins[i].active && g.coins[i].y == GROUND_Y - PLAYER_STAND_H / 2.0f;
+    CHECK(on_ground > (int)((LOGIC_WIDTH - PLAYER_X) / COIN_SPACING) * 8 / 10);
+
+    float start = g.distance;
+    int   coins = g.run_coins, gaps = 0, since_last = 0;
+    while (g.magnet_time > 0.0f) {
+        int before = g.run_coins;
+        step(&g, NONE);
+        since_last = g.run_coins > before ? 0 : since_last + 1;
+        if ((float)since_last * TICK * g.speed > 2.0f * COIN_SPACING) gaps++;   /* 超過兩枚的距離沒吃到 */
+    }
+    float steps_taken = (g.distance - start) / COIN_SPACING;
+    CHECK(g.run_coins - coins >= (int)(steps_taken * 0.9f));
+    CHECK(gaps == 0);
+    printf("magnet: %d coins in %.0f s over %.0f coin spacings\n", g.run_coins - coins, MAGNET_SECONDS, steps_taken);
+
+    /* 有障礙的地方不放 */
+    g = new_run(3);
+    clear_world(&g);
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_SMALL, .count = 1, .x = 600.0f,
+                                 .y = GROUND_Y - SMALL_H, .w = SMALL_W, .h = SMALL_H, .floor_y = GROUND_Y };
+    g.magnet_time = MAGNET_SECONDS;
+    for (int i = 0; i < 30; i++) {
+        g.obstacles[1] = g.obstacles[0];
+        g.obstacles[1].x = LOGIC_WIDTH - 20.0f;     /* 剛出現在右邊的障礙 */
+        step(&g, NONE);
+    }
+    CHECK(!coin_touches_obstacle(&g));
 }
 
 /* 磁鐵期間：沒有陷阱，每個一般障礙後面都有金幣，道路上下層都有金幣 */
@@ -1007,6 +1065,9 @@ static void test_magnet_spawns(void)
                 if (!o->active || before.obstacles[n].active) continue;
                 if (is_trap(o)) traps++;
                 if (o->floor_y == GROUND_Y && o->type < OBSTACLE_SPIKE && !new_road) new_ground = true;
+            }
+            for (int n = 0; n < MAX_COINS; n++) {     /* 地面鋪的金幣另外測，這裡只看生成的 */
+                if (g.coins[n].active && !before.coins[n].active && g.coins[n].x <= LOGIC_WIDTH) g.coins[n].active = false;
             }
             if (new_road) {
                 roads++;
@@ -1213,6 +1274,7 @@ int main(void)
     test_wall();
     test_item_spawn();
     test_magnet();
+    test_magnet_paves_ground();
     test_magnet_spawns();
     test_shield();
     test_buy_characters();

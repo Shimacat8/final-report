@@ -100,7 +100,7 @@
 #define ROAD_HOLE_SAFE_SECONDS  0.8f    /* 洞之後多久內，下層不放障礙 */
 
 /* 金幣 */
-#define MAX_COINS           96
+#define MAX_COINS           160     /* 磁鐵期間地面鋪滿金幣，要多留一些 */
 #define COIN_GROUP_CHANCE   0.4f
 #define COIN_GROUP_MIN      3
 #define COIN_GROUP_MAX      5
@@ -113,8 +113,9 @@
 #define ITEM_INTERVAL_METERS    500
 #define ITEM_SIZE               32.0f   /* 道具的邊長 */
 #define ITEM_MAGNET_CHANCE      0.7f    /* 磁鐵的機率，其餘是護盾（磁鐵:護盾 約 2.3:1） */
-#define MAGNET_SECONDS          10.0f   /* 磁鐵持續秒數（暫定） */
-#define MAGNET_PULL_SPEED       900.0f  /* 畫面上的金幣飛向玩家的速度，px/s */
+#define MAGNET_SECONDS          5.0f    /* 磁鐵持續秒數 */
+#define MAGNET_RANGE            400.0f  /* 金幣進入玩家前方這個距離內才飛過來，px */
+#define MAGNET_PULL_SPEED       900.0f  /* 金幣飛向玩家的速度，px/s */
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 
 /* 角色價格與技能（M2.5）。技能持續時間等數值製作時再加。 */

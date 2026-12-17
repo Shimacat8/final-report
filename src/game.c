@@ -52,6 +52,7 @@ static void start_run(GameState *g)
     g->spawn_distance = FIRST_SPAWN_DISTANCE;
     g->next_item_distance = ITEM_INTERVAL_METERS * PX_PER_METER;
     g->magnet_time = 0.0f;
+    g->magnet_trail = 0.0f;
     g->shield_ready = false;
     g->invincible_time = 0.0f;
     g->skill_energy = 0.0f;
@@ -126,14 +127,17 @@ static bool hits_obstacle(const GameState *g)
     return false;
 }
 
-/* 磁鐵：畫面上的金幣都飛向玩家 */
-static void pull_coins(GameState *g, float dt)
+/* 磁鐵期間，玩家前方 MAGNET_RANGE 內（含後方）的金幣開始飛向玩家。
+ * 已經起飛的金幣在磁鐵結束後也會繼續飛，直到被撿到。 */
+static void pull_coins(GameState *g, float dt, bool magnet)
 {
     Box   p = game_player_box(g);
     float px = p.x + p.w / 2.0f, py = p.y + p.h / 2.0f;
     for (int i = 0; i < MAX_COINS; i++) {
         Coin *c = &g->coins[i];
-        if (!c->active || c->x > LOGIC_WIDTH) continue;
+        if (!c->active) continue;
+        if (magnet && c->x - px <= MAGNET_RANGE) c->pulled = true;
+        if (!c->pulled) continue;
         float dx = px - c->x, dy = py - c->y;
         float length = sqrtf(dx * dx + dy * dy);
         float move = MAGNET_PULL_SPEED * dt;
@@ -285,7 +289,7 @@ static void add_coin(GameState *g, float x, float y)
 {
     for (int i = 0; i < MAX_COINS; i++) {
         if (!g->coins[i].active) {
-            g->coins[i] = (Coin){ true, x, y };
+            g->coins[i] = (Coin){ .active = true, .x = x, .y = y };
             return;
         }
     }
@@ -348,6 +352,40 @@ static void spawn_coins(GameState *g, float x, float w, float floor_y, bool can_
         /* 玩家在正上方到達最高點時，身體中心經過的路徑 */
         float y = arc ? body_y - jump_height(JUMP_SPEED / GRAVITY + offset / speed) : body_y;
         add_coin(g, center + offset, y);
+    }
+}
+
+/* 磁鐵期間在地面放一枚金幣，和障礙或原有的金幣重疊就不放 */
+static void add_trail_coin(GameState *g, float x)
+{
+    float y = GROUND_Y - PLAYER_STAND_H / 2.0f;
+    Box   box = { x - COIN_RADIUS - 4.0f, y - COIN_RADIUS, 2.0f * COIN_RADIUS + 8.0f, 2.0f * COIN_RADIUS };
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        const Obstacle *o = &g->obstacles[i];
+        if (o->active && overlaps(box, game_obstacle_box(o))) return;
+    }
+    for (int i = 0; i < MAX_COINS; i++) {
+        const Coin *c = &g->coins[i];
+        if (c->active && fabsf(c->x - x) < 2.0f * COIN_RADIUS && fabsf(c->y - y) < 2.0f * COIN_RADIUS) return;
+    }
+    add_coin(g, x, y);
+}
+
+/* 剛撿到磁鐵：從玩家到畫面右邊的地面先鋪滿 */
+static void pave_screen(GameState *g)
+{
+    float x = PLAYER_X + PLAYER_STAND_W;
+    for (; x < LOGIC_WIDTH; x += COIN_SPACING) add_trail_coin(g, x);
+    g->magnet_trail = x - LOGIC_WIDTH;
+}
+
+/* 磁鐵期間，畫面右邊持續補上地面的金幣 */
+static void pave_ahead(GameState *g, float dx)
+{
+    g->magnet_trail -= dx;
+    while (g->magnet_trail <= 0.0f) {
+        add_trail_coin(g, LOGIC_WIDTH + g->magnet_trail);
+        g->magnet_trail += COIN_SPACING;
     }
 }
 
@@ -672,6 +710,7 @@ static void update_world(GameState *g, float dt)
 
     g->spawn_distance -= dx;
     if (g->spawn_distance <= 0.0f) spawn(g, LOGIC_WIDTH + g->spawn_distance);
+    if (magnet_on(g)) pave_ahead(g, dx);        /* 在生成之後，才避得開新的障礙 */
 }
 
 static void update_playing(GameState *g, const GameInput *in, float dt)
@@ -685,9 +724,11 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
     update_world(g, dt);
     break_wall(g, in->wall_pressed);
     enter_road(g);
+    bool had_magnet = magnet_on(g);
     collect_items(g);
+    if (magnet_on(g) && !had_magnet) pave_screen(g);
+    pull_coins(g, dt, magnet_on(g));
     if (magnet_on(g)) {
-        pull_coins(g, dt);
         g->magnet_time -= dt;
         if (g->magnet_time < 0.0f) g->magnet_time = 0.0f;
     }

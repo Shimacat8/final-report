@@ -96,6 +96,7 @@ typedef struct {
 typedef struct {
     bool  active;
     float x, y;                 /* 中心點 */
+    bool  pulled;               /* 被磁鐵吸起，飛向玩家中；磁鐵結束後也會飛完 */
 } Coin;
 
 typedef enum { ITEM_MAGNET, ITEM_SHIELD, ITEM_TYPE_COUNT } ItemType;
@@ -130,6 +131,7 @@ typedef struct {
 
     float     next_item_distance;   /* distance 到這個值時生成下一個道具，px */
     float     magnet_time;      /* 磁鐵剩餘秒數，0 表示沒有 */
+    float     magnet_trail;     /* 磁鐵期間地面鋪金幣：再前進多少 px 放下一枚 */
     bool      shield_ready;     /* 身上有護盾 */
     float     invincible_time;  /* 剩餘無敵秒數 */
 
