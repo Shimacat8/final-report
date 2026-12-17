@@ -96,6 +96,16 @@ static void test_menu(void)
     step(&g, BACK);
     CHECK(g.phase == PHASE_MENU);
 
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_HELP);
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU);
+    step(&g, CONFIRM);                          /* Enter 也能返回 */
+    CHECK(g.phase == PHASE_HELP);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_MENU && g.menu_cursor == MENU_HELP);
+
     step(&g, BACK);                             /* 主畫面按 ESC 不會離開 */
     CHECK(g.phase == PHASE_MENU && !g.quit_requested);
 

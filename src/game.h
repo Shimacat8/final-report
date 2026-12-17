@@ -10,13 +10,14 @@
 typedef enum {
     PHASE_MENU,         /* 主畫面 */
     PHASE_CHARACTER,    /* 角色畫面：預覽、購買、選用 */
+    PHASE_HELP,         /* 操作說明 */
     PHASE_PLAYING,
     PHASE_PAUSED,
     PHASE_GAME_OVER
 } GamePhase;
 
 /* 主畫面選項，依顯示順序 */
-typedef enum { MENU_START, MENU_CHARACTER, MENU_QUIT, MENU_COUNT } MenuItem;
+typedef enum { MENU_START, MENU_CHARACTER, MENU_HELP, MENU_QUIT, MENU_COUNT } MenuItem;
 
 typedef struct {
     bool jump_pressed;      /* pressed：這一刻剛按下 */

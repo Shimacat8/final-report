@@ -177,6 +177,7 @@ static void draw_menu(const GameState *g)
     static const char *labels[MENU_COUNT] = {
         [MENU_START]     = "START",
         [MENU_CHARACTER] = "CHARACTERS",
+        [MENU_HELP]      = "HOW TO PLAY",
         [MENU_QUIT]      = "QUIT",
     };
 
@@ -266,6 +267,62 @@ static void draw_characters(const GameState *g)
     text_center("UP / DOWN: browse     ENTER: buy / use (coming soon)     ESC: back", 495, 18, INK);
 }
 
+/* 按鍵外框，回傳右邊的 x，方便接著畫下一個 */
+static int draw_key(const char *name, int x, int y)
+{
+    int w = MeasureText(name, 18) + 16;
+    DrawRectangle(x, y, w, 28, RAYWHITE);
+    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 28.0f }, 2.0f, INK);
+    DrawText(name, x + 8, y + 5, 18, INK);
+    return x + w + 8;
+}
+
+static void draw_help(void)
+{
+    static const char wall_key[] = { WALL_KEY, '\0' };
+    static const struct {
+        const char *keys[2];
+        const char *action;
+    } controls[] = {
+        { { "SPACE", "UP" }, "Jump" },
+        { { "DOWN", NULL },  "Duck, or drop fast in the air" },
+        { { wall_key, NULL }, "Break a brick wall" },
+        { { "P", "ESC" },    "Pause" },
+    };
+    static const char *tips[] = {
+        "Run as far as you can.",
+        "The distance is your score.",
+        "",
+        "Collect coins to unlock",
+        "new characters.",
+        "",
+        "Hidden spikes: coins in an arch",
+        "mean jump, coins dipping down",
+        "mean duck.",
+        "",
+        "Brick walls can't be jumped or",
+        "ducked: press F to break them.",
+    };
+    const int left = 50, right = 560;
+
+    text_center("HOW TO PLAY", 30, 50, INK);
+
+    DrawText("CONTROLS", left, 110, 24, ACCENT);
+    for (int i = 0; i < (int)(sizeof controls / sizeof controls[0]); i++) {
+        int y = 150 + i * 56;
+        int x = draw_key(controls[i].keys[0], left, y);
+        if (controls[i].keys[1]) x = draw_key(controls[i].keys[1], x, y);
+        DrawText(controls[i].action, left + 160, y + 5, 20, INK);
+    }
+
+    DrawText("TIPS", right, 110, 24, ACCENT);
+    for (int i = 0; i < (int)(sizeof tips / sizeof tips[0]); i++) {
+        DrawText(tips[i], right, 150 + i * 24, 18, INK);
+    }
+
+    text_center("ESC or ENTER: back", 495, 18, INK);
+}
+
 static void draw_overlay(const char *title, const char *detail, const char *hint)
 {
     DrawRectangle(0, 130, LOGIC_WIDTH, 200, Fade(RAYWHITE, 0.9f));
@@ -286,6 +343,7 @@ void render_draw(const GameState *g)
     switch (g->phase) {
     case PHASE_MENU:      draw_menu(g); break;
     case PHASE_CHARACTER: draw_characters(g); break;
+    case PHASE_HELP:      draw_help(); break;
     case PHASE_PLAYING:
         draw_world(g);
         draw_hud(g);
