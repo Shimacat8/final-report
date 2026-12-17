@@ -166,6 +166,7 @@ typedef struct {
     int       character_cursor; /* 角色畫面目前預覽的角色，CharacterId */
     float     unlock_fade[CHARACTER_COUNT];  /* 剛解鎖的角色，遮罩和鎖還要多少秒淡出完 */
     int       accessory_cursor; /* 造型商店目前預覽的配件，AccessoryId */
+    float     buy_fade[ACCESSORY_COUNT];  /* 剛買下的配件，列表的遮罩還要多少秒淡出完 */
     bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;

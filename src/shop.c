@@ -30,6 +30,10 @@ void shop_tick(GameState *g, float dt)
         g->unlock_fade[id] -= dt;
         if (g->unlock_fade[id] < 0.0f) g->unlock_fade[id] = 0.0f;
     }
+    for (int id = 0; id < ACCESSORY_COUNT; id++) {
+        g->buy_fade[id] -= dt;
+        if (g->buy_fade[id] < 0.0f) g->buy_fade[id] = 0.0f;
+    }
 }
 
 void shop_character_update(GameState *g, const GameInput *in)
@@ -95,6 +99,7 @@ void shop_accessory_update(GameState *g, const GameInput *in)
         }
         g->progress.coins -= price;
         g->progress.accessories_unlocked |= 1u << id;
+        g->buy_fade[id] = UNLOCK_FADE_SECONDS;
         g->events |= EVENT_PURCHASE;
     }
     g->progress.accessory_selected = (int)id;           /* 買下或已擁有：戴上 */

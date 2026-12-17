@@ -486,8 +486,8 @@ static void draw_lock(float x, float y, float open, float alpha, bool ready, flo
     DrawRectangleRec((Rectangle){ x - 1.5f, y + 12.0f, 3.0f, 9.0f }, Fade(INK, alpha));
 }
 
-/* 預覽框：M4 換成角色的跑步動畫。未解鎖時蓋上暗色遮罩，右上角有鎖 */
-static void draw_preview(const GameState *g, int id, int accessory, Rectangle frame)
+/* 預覽框：M4 換成角色的跑步動畫。lock 為 true 時（角色畫面），未解鎖的角色蓋上暗色遮罩，右上角有鎖 */
+static void draw_preview(const GameState *g, int id, int accessory, bool lock, Rectangle frame)
 {
     const CharacterInfo *c = &CHARACTERS[id];
     DrawRectangleRec(frame, RAYWHITE);
@@ -503,7 +503,7 @@ static void draw_preview(const GameState *g, int id, int accessory, Rectangle fr
     if (accessory != ACCESSORY_NONE)
         draw_headband(x, floor - h, w, 2.0f, ACCESSORIES[accessory].color, g->phase_time);
 
-    float shade = lock_shade(g, id);
+    float shade = lock ? lock_shade(g, id) : 0.0f;
     if (shade <= 0.0f) return;
     DrawRectangleRec(frame, Fade(BLACK, 0.55f * shade));
     bool locked = !(g->progress.characters_unlocked & (1u << id));
@@ -540,7 +540,7 @@ static void draw_characters(const GameState *g)
         text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
     }
 
-    draw_preview(g, cursor, g->progress.accessory_selected, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
+    draw_preview(g, cursor, g->progress.accessory_selected, true, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
     if (cursor != CHARACTER_A) {
@@ -587,23 +587,28 @@ static void draw_shop(const GameState *g)
         DrawRectangle(list_x + 14, y + 22, 24, 10, ACCESSORIES[i].color);
         DrawText(ACCESSORIES[i].name, list_x + 52, y + 16, 22, selected ? RAYWHITE : INK);
 
+        /* 還沒買的蓋上和角色畫面相同的暗色遮罩，買下時淡出；狀態文字畫在遮罩上面 */
+        bool owned = shop_owns_accessory(g, (AccessoryId)i);
+        float shade = owned ? g->buy_fade[i] / UNLOCK_FADE_SECONDS : 1.0f;
+        if (shade > 0.0f) DrawRectangleRec(row, Fade(BLACK, 0.45f * shade));
+
         int right = list_x + list_w - 14;
-        Color note = selected ? RAYWHITE : MUTED;
+        Color note = selected || shade > 0.0f ? RAYWHITE : MUTED;
         if (i == g->progress.accessory_selected) {
             text_right("Wearing", right, y + 18, 18, note);
-        } else if (shop_owns_accessory(g, (AccessoryId)i)) {
+        } else if (owned) {
             text_right("Owned", right, y + 18, 18, note);
         } else {
-            /* 價格：買不起時用淡色 */
+            /* 價格：買得起是金色（和角色的「Ready!」一樣），買不起是白色 */
             const char *price = TextFormat("%d", shop_accessory_price((AccessoryId)i));
             bool afford = g->progress.coins >= shop_accessory_price((AccessoryId)i);
-            Color color = selected ? RAYWHITE : afford ? INK : MUTED;
+            Color color = afford ? COIN : RAYWHITE;
             text_right(price, right, y + 17, 20, color);
             draw_coin((float)(right - MeasureText(price, 20) - 14), (float)y + 27.0f);
         }
     }
 
-    draw_preview(g, g->progress.character_selected, cursor,
+    draw_preview(g, g->progress.character_selected, cursor, false,
                  (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(ACCESSORIES[cursor].name, info_x, 318, 26, ACCENT);
     DrawText("A headband for every character.", info_x, 356, 20, INK);

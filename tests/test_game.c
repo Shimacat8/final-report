@@ -1279,6 +1279,9 @@ static void test_accessory_shop(void)
     CHECK(game_take_events(&g) == EVENT_PURCHASE);
     CHECK(g.progress.coins == 0);
     CHECK(shop_owns_accessory(&g, ACCESSORY_RED) && g.progress.accessory_selected == ACCESSORY_RED);
+    CHECK(g.buy_fade[ACCESSORY_RED] == UNLOCK_FADE_SECONDS);   /* 列表的遮罩開始淡出 */
+    steps(&g, NONE, (int)(UNLOCK_FADE_SECONDS / TICK) + 2);
+    CHECK(g.buy_fade[ACCESSORY_RED] == 0.0f);
 
     /* 再按一次取下，再按一次戴回，都不扣款 */
     step(&g, CONFIRM);
@@ -1293,6 +1296,7 @@ static void test_accessory_shop(void)
     step(&g, DOWN);
     step(&g, CONFIRM);
     CHECK(g.progress.coins == 5);
+    CHECK(g.buy_fade[ACCESSORY_YELLOW] > 0.0f);
     CHECK(g.progress.accessory_selected == ACCESSORY_YELLOW);
     CHECK(shop_owns_accessory(&g, ACCESSORY_RED) && shop_owns_accessory(&g, ACCESSORY_YELLOW));
     step(&g, UP);                               /* 換回已擁有的紅色，不扣款 */
@@ -1306,10 +1310,11 @@ static void test_accessory_shop(void)
     }
 
     /* 離開再進來，游標停在戴著的配件；配件不影響玩法，跑一局後仍保留 */
-    step(&g, BACK);
+    step(&g, BACK);                             /* 淡出到一半離開，再進來時已清掉 */
     CHECK(g.phase == PHASE_MENU);
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_SHOP && g.accessory_cursor == ACCESSORY_RED);
+    CHECK(g.buy_fade[ACCESSORY_YELLOW] == 0.0f);
     step(&g, BACK);
     g.menu_cursor = MENU_START;
     step(&g, CONFIRM);

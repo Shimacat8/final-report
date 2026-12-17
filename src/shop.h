@@ -17,7 +17,7 @@ bool shop_can_unlock(const GameState *g, CharacterId id);
    本局才達到門檻、還沒解鎖的角色記在 new_unlocks；不會自動解鎖。 */
 void shop_note_unlockable(GameState *g, int old_best);
 
-/* 由 game_update 在 PHASE_CHARACTER 時每格呼叫，讓解鎖的淡出效果倒數。 */
+/* 由 game_update 在 PHASE_CHARACTER、PHASE_SHOP 時每格呼叫，讓解鎖和購買的淡出效果倒數。 */
 void shop_tick(GameState *g, float dt);
 
 /* ---------- 造型商店 ---------- */

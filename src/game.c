@@ -946,6 +946,7 @@ static void update_menu(GameState *g, const GameInput *in)
     case MENU_SHOP:
         /* 游標停在戴著的配件，沒戴就停在第一個 */
         g->accessory_cursor = g->progress.accessory_selected == ACCESSORY_NONE ? 0 : g->progress.accessory_selected;
+        for (int id = 0; id < ACCESSORY_COUNT; id++) g->buy_fade[id] = 0.0f;
         set_phase(g, PHASE_SHOP);
         break;
     case MENU_HELP:      set_phase(g, PHASE_HELP); break;
@@ -1002,6 +1003,7 @@ void game_update(GameState *g, const GameInput *in, float dt)
         else shop_character_update(g, in);
         break;
     case PHASE_SHOP:
+        shop_tick(g, dt);
         if (in->back_pressed) set_phase(g, PHASE_MENU);
         else shop_accessory_update(g, in);
         break;

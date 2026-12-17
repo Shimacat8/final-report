@@ -121,7 +121,7 @@
 /* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖（暫定） */
 #define UNLOCK_METERS_B         500
 #define UNLOCK_METERS_C         1000
-#define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖時遮罩和鎖淡出的秒數 */
+#define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖角色、買下配件時遮罩淡出的秒數 */
 
 /* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
 #define SKILL_ENERGY_METERS     1000    /* 跑多遠能量集滿，技能期間不累積 */
