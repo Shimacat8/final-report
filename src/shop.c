@@ -9,15 +9,26 @@ int shop_unlock_meters(CharacterId id)
     }
 }
 
-void shop_check_unlocks(GameState *g)
+bool shop_can_unlock(const GameState *g, CharacterId id)
+{
+    if (g->progress.characters_unlocked & (1u << id)) return false;
+    return g->progress.high_score >= shop_unlock_meters(id);
+}
+
+void shop_note_unlockable(GameState *g, int old_best)
 {
     for (int id = 0; id < CHARACTER_COUNT; id++) {
-        unsigned bit = 1u << id;
-        if (g->progress.characters_unlocked & bit) continue;
-        if (g->progress.high_score < shop_unlock_meters((CharacterId)id)) continue;
-        g->progress.characters_unlocked |= bit;
-        g->new_unlocks |= bit;
-        g->events |= EVENT_UNLOCK;
+        int meters = shop_unlock_meters((CharacterId)id);
+        if (old_best >= meters) continue;   /* 之前就達到了，已經提示過 */
+        if (shop_can_unlock(g, (CharacterId)id)) g->new_unlocks |= 1u << id;
+    }
+}
+
+void shop_tick(GameState *g, float dt)
+{
+    for (int id = 0; id < CHARACTER_COUNT; id++) {
+        g->unlock_fade[id] -= dt;
+        if (g->unlock_fade[id] < 0.0f) g->unlock_fade[id] = 0.0f;
     }
 }
 
@@ -30,11 +41,16 @@ void shop_update(GameState *g, const GameInput *in)
 
     if (!in->confirm_pressed) return;
 
-    /* 已解鎖就改用；未解鎖沒有效果 */
+    /* 已解鎖就改用；達到門檻就解鎖（不自動改用，再按一次才改用）；其餘沒有效果 */
     CharacterId id = (CharacterId)g->character_cursor;
-    if (!(g->progress.characters_unlocked & (1u << id))) {
+    if (g->progress.characters_unlocked & (1u << id)) {
+        g->progress.character_selected = id;
+    } else if (shop_can_unlock(g, id)) {
+        g->progress.characters_unlocked |= 1u << id;
+        g->new_unlocks &= ~(1u << id);
+        g->unlock_fade[id] = UNLOCK_FADE_SECONDS;
+        g->events |= EVENT_UNLOCK;
+    } else {
         g->events |= EVENT_DENIED;
-        return;
     }
-    g->progress.character_selected = id;
 }

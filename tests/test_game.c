@@ -1123,59 +1123,107 @@ static void run_to(GameState *g, int meters)
     while (g->phase_time < RESTART_DELAY) step(g, NONE);
 }
 
-/* 角色：單局最高分達到門檻才解鎖，未解鎖的不能選；解鎖不會自動改用；重玩後仍保留 */
+/* 從主畫面或結束畫面進角色畫面，游標移到 id */
+static void open_characters(GameState *g, CharacterId id)
+{
+    if (g->phase == PHASE_GAME_OVER) step(g, BACK);
+    g->menu_cursor = MENU_CHARACTER;
+    step(g, CONFIRM);
+    CHECK(g->phase == PHASE_CHARACTER);
+    while (g->character_cursor != (int)id) step(g, DOWN);
+}
+
+/* 角色：單局最高分達到門檻後，要到角色畫面按 Enter 才解鎖；解鎖不會自動改用；重玩後仍保留 */
 static void test_unlock_characters(void)
 {
     GameState g;
     game_init(&g, 1);
-    step(&g, DOWN);
-    step(&g, CONFIRM);
-    CHECK(g.phase == PHASE_CHARACTER);
-    step(&g, DOWN);                             /* B 還沒解鎖 */
+    open_characters(&g, CHARACTER_B);           /* B 還沒達到門檻 */
+    CHECK(!shop_can_unlock(&g, CHARACTER_B));
     game_take_events(&g);
     step(&g, CONFIRM);
-    CHECK(game_take_events(&g) & EVENT_DENIED);
+    CHECK(game_take_events(&g) == EVENT_DENIED);
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A));
     CHECK(g.progress.character_selected == CHARACTER_A);
     step(&g, BACK);
 
     g.progress.coins = 1000;                    /* 金幣買不到角色 */
-    step(&g, UP);
+    g.menu_cursor = MENU_START;
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_PLAYING);
     run_to(&g, UNLOCK_METERS_B - 1);            /* 差一公尺 */
-    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A) && g.new_unlocks == 0);
+    CHECK(g.new_unlocks == 0 && !shop_can_unlock(&g, CHARACTER_B));
     CHECK(g.progress.coins >= 1000);
 
-    step(&g, CONFIRM);                          /* 再玩一局，跑到門檻 */
+    step(&g, CONFIRM);                          /* 再玩一局，跑到門檻：只提示，不自動解鎖 */
     CHECK(g.phase == PHASE_PLAYING && g.new_unlocks == 0);
     game_take_events(&g);
     run_to(&g, UNLOCK_METERS_B);
-    CHECK(game_take_events(&g) & EVENT_UNLOCK);
+    CHECK(!(game_take_events(&g) & EVENT_UNLOCK));
     CHECK(g.new_unlocks == (1u << CHARACTER_B));
-    CHECK(g.progress.characters_unlocked & (1u << CHARACTER_B));
-    CHECK(!(g.progress.characters_unlocked & (1u << CHARACTER_C)));
-    CHECK(g.progress.character_selected == CHARACTER_A);   /* 不自動改用 */
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A));
+    CHECK(shop_can_unlock(&g, CHARACTER_B) && !shop_can_unlock(&g, CHARACTER_C));
+    CHECK(!shop_can_unlock(&g, CHARACTER_A));   /* A 一開始就有 */
 
-    step(&g, CONFIRM);                          /* 下一局沒有新解鎖，B 仍在 */
+    step(&g, CONFIRM);                          /* 下一局不再提示，但仍可以去解鎖 */
     run_to(&g, 10);
-    CHECK(g.new_unlocks == 0 && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+    CHECK(g.new_unlocks == 0 && shop_can_unlock(&g, CHARACTER_B));
 
-    step(&g, BACK);                             /* 到角色畫面選 B */
-    CHECK(g.phase == PHASE_MENU);
-    step(&g, DOWN);
+    open_characters(&g, CHARACTER_B);           /* 按 Enter 解鎖 B */
+    CHECK(g.unlock_fade[CHARACTER_B] == 0.0f);
+    game_take_events(&g);
     step(&g, CONFIRM);
-    step(&g, DOWN);
-    step(&g, CONFIRM);
+    CHECK(game_take_events(&g) == EVENT_UNLOCK);
+    CHECK(g.progress.characters_unlocked & (1u << CHARACTER_B));
+    CHECK(!shop_can_unlock(&g, CHARACTER_B));
+    CHECK(g.progress.character_selected == CHARACTER_A);   /* 不自動改用 */
+    CHECK(g.unlock_fade[CHARACTER_B] == UNLOCK_FADE_SECONDS);
+
+    int ticks = 0;                              /* 淡出效果倒數到 0 就停 */
+    while (g.unlock_fade[CHARACTER_B] > 0.0f && ticks < 1000) { step(&g, NONE); ticks++; }
+    CHECK(fabsf((float)ticks * TICK - UNLOCK_FADE_SECONDS) <= 1.5f * TICK);
+    step(&g, NONE);
+    CHECK(g.unlock_fade[CHARACTER_B] == 0.0f);
+
+    step(&g, CONFIRM);                          /* 再按一次才改用，沒有解鎖音效 */
     CHECK(g.progress.character_selected == CHARACTER_B);
+    CHECK(!(game_take_events(&g) & EVENT_UNLOCK));
     step(&g, DOWN);                             /* C 還不行 */
     step(&g, CONFIRM);
+    CHECK(game_take_events(&g) == EVENT_DENIED);
     CHECK(g.progress.character_selected == CHARACTER_B);
+    CHECK(!(g.progress.characters_unlocked & (1u << CHARACTER_C)));
 
-    /* 一局跑到 C 的門檻，B 和 C 同時解鎖 */
+    step(&g, UP);                               /* 解鎖到一半離開，再進來時效果已清掉 */
+    g.progress.characters_unlocked &= ~(1u << CHARACTER_B);
+    g.progress.character_selected = CHARACTER_A;
+    step(&g, CONFIRM);
+    CHECK(g.unlock_fade[CHARACTER_B] > 0.0f);
+    step(&g, BACK);
+    open_characters(&g, CHARACTER_B);
+    CHECK(g.unlock_fade[CHARACTER_B] == 0.0f);
+
+    /* 一局跑到 C 的門檻，B 和 C 都可以解鎖，一個一個按 */
     game_init(&g, 2);
     step(&g, CONFIRM);
     run_to(&g, UNLOCK_METERS_C);
     CHECK(g.new_unlocks == ((1u << CHARACTER_B) | (1u << CHARACTER_C)));
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A));
+    open_characters(&g, CHARACTER_C);
+    step(&g, CONFIRM);
+    CHECK(g.progress.characters_unlocked == ((1u << CHARACTER_A) | (1u << CHARACTER_C)));
+    CHECK(g.unlock_fade[CHARACTER_C] > 0.0f && g.unlock_fade[CHARACTER_B] == 0.0f);
+    step(&g, UP);
+    step(&g, CONFIRM);
+    CHECK(g.progress.characters_unlocked == ((1u << CHARACTER_A) | (1u << CHARACTER_B) | (1u << CHARACTER_C)));
+
+    /* 已經達到 B 的門檻後，下一局跑到 C 只提示 C */
+    game_init(&g, 4);
+    step(&g, CONFIRM);
+    run_to(&g, UNLOCK_METERS_B);
+    step(&g, CONFIRM);
+    run_to(&g, UNLOCK_METERS_C);
+    CHECK(g.new_unlocks == (1u << CHARACTER_C));
 
     /* 從暫停回主畫面也算一局結束 */
     game_init(&g, 3);
@@ -1185,7 +1233,8 @@ static void test_unlock_characters(void)
     step(&g, NONE);
     step(&g, PAUSE);
     step(&g, BACK);
-    CHECK(g.phase == PHASE_MENU && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+    CHECK(g.phase == PHASE_MENU && shop_can_unlock(&g, CHARACTER_B));
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A));
 
     CHECK(shop_unlock_meters(CHARACTER_A) == 0 && shop_unlock_meters(CHARACTER_C) == UNLOCK_METERS_C);
     CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);

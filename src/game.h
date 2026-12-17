@@ -44,7 +44,7 @@ enum {
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
     EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
-    EVENT_UNLOCK    = 1 << 11,  /* 一局結束時解鎖了新角色 */
+    EVENT_UNLOCK    = 1 << 11,  /* 在角色畫面按下解鎖 */
     EVENT_KNOCK     = 1 << 12,  /* C 衝刺時撞飛障礙 */
     EVENT_SHATTER   = 1 << 13   /* 障礙變成金幣，炸成粒子 */
 };
@@ -135,7 +135,7 @@ typedef struct {
     int       score;            /* 本局距離，公尺 */
     int       run_coins;        /* 本局撿到的金幣 */
     bool      new_record;       /* 本局是否刷新最高分，結束畫面用 */
-    unsigned  new_unlocks;      /* 本局解鎖的角色，第 n 個位元代表 CharacterId n，結束畫面用 */
+    unsigned  new_unlocks;      /* 本局剛達到門檻、可以去解鎖的角色，第 n 個位元代表 CharacterId n，結束畫面用 */
     float     spawn_distance;   /* 再前進多少 px 生成下一組障礙 */
 
     float     next_item_distance;   /* distance 到這個值時生成下一個道具，px */
@@ -150,6 +150,7 @@ typedef struct {
     Progress  progress;
     int       menu_cursor;      /* MenuItem */
     int       character_cursor; /* 角色畫面目前預覽的角色，CharacterId */
+    float     unlock_fade[CHARACTER_COUNT];  /* 剛解鎖的角色，遮罩和鎖還要多少秒淡出完 */
     bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;

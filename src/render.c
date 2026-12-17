@@ -64,6 +64,13 @@ static void text_right(const char *text, int right, int y, int size, Color color
     DrawText(text, right - MeasureText(text, size), y, size, color);
 }
 
+/* 在方框正中間 */
+static void text_center_in(const char *text, Rectangle box, int size, Color color)
+{
+    DrawText(text, (int)(box.x + (box.width - (float)MeasureText(text, size)) / 2.0f),
+             (int)(box.y + (box.height - (float)size) / 2.0f), size, color);
+}
+
 static void draw_coin(float x, float y)
 {
     DrawCircleV((Vector2){ x, y }, COIN_RADIUS, COIN_EDGE);
@@ -399,12 +406,53 @@ static const char *character_status(const GameState *g, int id)
 {
     if (id == (int)g->progress.character_selected) return "In use";
     if (g->progress.characters_unlocked & (1u << id)) return "Owned";
+    if (shop_can_unlock(g, (CharacterId)id)) return "Ready!";
     return TextFormat("Reach %d m", shop_unlock_meters((CharacterId)id));
 }
 
-/* 預覽框：M4 換成角色的跑步動畫 */
-static void draw_preview(const CharacterInfo *c, Rectangle frame)
+/* 解鎖動畫的進度：0 剛按下，1 播完。沒有在播回傳 1 */
+static float unlock_progress(const GameState *g, int id)
 {
+    return 1.0f - g->unlock_fade[id] / UNLOCK_FADE_SECONDS;
+}
+
+/* 暗色遮罩的濃度：未解鎖是 1；解鎖時先停一下讓鎖打開，再淡出到 0 */
+static float lock_shade(const GameState *g, int id)
+{
+    if (!(g->progress.characters_unlocked & (1u << id))) return 1.0f;
+    float t = unlock_progress(g, id);
+    const float open = 0.3f;    /* 前 30% 的時間打開鎖 */
+    return t < open ? 1.0f : 1.0f - (t - open) / (1.0f - open);
+}
+
+/* 鎖頭，(x, y) 是鎖身上緣的中心。open 0 到 1：鎖環往上抬開。ready 時鎖身是金色並發光 */
+static void draw_lock(float x, float y, float open, float alpha, bool ready, float time)
+{
+    const float body_w = 36.0f, body_h = 28.0f, ring_r = 12.0f, ring_w = 5.0f;
+    Color body = ready ? COIN : (Color){ 226, 232, 240, 255 };
+    Color edge = ready ? COIN_EDGE : MUTED;
+    if (ready) {
+        float pulse = 0.5f + 0.5f * sinf(time * 5.0f);
+        DrawCircleV((Vector2){ x, y + 4.0f }, 30.0f + 4.0f * pulse, Fade(COIN, (0.15f + 0.2f * pulse) * alpha));
+    }
+    /* 鎖環：上半圓加兩根腳，打開時整個往上抬，右腳離開鎖身 */
+    float lift = 12.0f * open;
+    float ring_y = y - 6.0f - lift;
+    Color ring = Fade(edge, alpha);
+    DrawRing((Vector2){ x, ring_y }, ring_r - ring_w, ring_r, 180.0f, 360.0f, 16, ring);
+    DrawRectangleRec((Rectangle){ x - ring_r, ring_y, ring_w, 6.0f + lift }, ring);
+    DrawRectangleRec((Rectangle){ x + ring_r - ring_w, ring_y, ring_w, 6.0f }, ring);
+    Rectangle box = { x - body_w / 2.0f, y, body_w, body_h };
+    DrawRectangleRec(box, Fade(body, alpha));
+    DrawRectangleLinesEx(box, 2.0f, Fade(edge, alpha));
+    DrawCircleV((Vector2){ x, y + 11.0f }, 4.0f, Fade(INK, alpha));   /* 鑰匙孔 */
+    DrawRectangleRec((Rectangle){ x - 1.5f, y + 12.0f, 3.0f, 9.0f }, Fade(INK, alpha));
+}
+
+/* 預覽框：M4 換成角色的跑步動畫。未解鎖時蓋上暗色遮罩，右上角有鎖 */
+static void draw_preview(const GameState *g, int id, Rectangle frame)
+{
+    const CharacterInfo *c = &CHARACTERS[id];
     DrawRectangleRec(frame, RAYWHITE);
     DrawRectangleLinesEx(frame, 2.0f, MUTED);
     float floor = frame.y + frame.height - 40.0f;
@@ -415,6 +463,15 @@ static void draw_preview(const CharacterInfo *c, Rectangle frame)
     float x = frame.x + (frame.width - w) / 2.0f;
     DrawRectangleRec((Rectangle){ x, floor - h, w, h }, c->color);
     DrawRectangleRec((Rectangle){ x + w - 28.0f, floor - h + 16.0f, 12.0f, 12.0f }, RAYWHITE);
+
+    float shade = lock_shade(g, id);
+    if (shade <= 0.0f) return;
+    DrawRectangleRec(frame, Fade(BLACK, 0.55f * shade));
+    bool locked = !(g->progress.characters_unlocked & (1u << id));
+    float open = locked ? 0.0f : fminf(unlock_progress(g, id) / 0.3f, 1.0f);
+    draw_lock(frame.x + frame.width - 40.0f, frame.y + 30.0f, open, shade,
+              locked && shop_can_unlock(g, (CharacterId)id), g->phase_time);
+    if (!locked) text_center_in("UNLOCKED!", frame, 40, Fade(COIN, shade));
 }
 
 static void draw_characters(const GameState *g)
@@ -436,11 +493,15 @@ static void draw_characters(const GameState *g)
         DrawRectangle(list_x + 14, y + 14, 20, 28, CHARACTERS[i].color);
         Color text = i == cursor ? RAYWHITE : INK;
         DrawText(CHARACTERS[i].name, list_x + 46, y + 17, 22, text);
-        Color note = i == cursor ? RAYWHITE : MUTED;
+        /* 未解鎖蓋上暗色遮罩；狀態文字畫在遮罩上面才看得清楚 */
+        float shade = lock_shade(g, i);
+        if (shade > 0.0f) DrawRectangleRec(row, Fade(BLACK, 0.45f * shade));
+        Color note = i == cursor || shade > 0.0f ? RAYWHITE : MUTED;
+        if (shop_can_unlock(g, (CharacterId)i)) note = COIN;
         text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
     }
 
-    draw_preview(c, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
+    draw_preview(g, cursor, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
     if (cursor != CHARACTER_A) {
@@ -451,6 +512,7 @@ static void draw_characters(const GameState *g)
     const char *action;
     if (cursor == (int)g->progress.character_selected) action = "In use";
     else if (g->progress.characters_unlocked & (1u << cursor)) action = "ENTER: use";
+    else if (shop_can_unlock(g, (CharacterId)cursor)) action = "ENTER: unlock";
     else action = TextFormat("Run %d m in one go to unlock (best %d m)",
                              shop_unlock_meters((CharacterId)cursor), g->progress.high_score);
     text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", action), 495, 18, INK);
@@ -522,14 +584,14 @@ static void draw_overlay(const char *title, const char *detail, const char *note
     if (hint) text_center(hint, 292, 20, INK);
 }
 
-/* 結束畫面：本局解鎖的角色 */
+/* 結束畫面：本局剛達到門檻、可以去解鎖的角色 */
 static const char *unlock_note(const GameState *g)
 {
     static char text[128];
     if (!g->new_unlocks) return NULL;
 
     /* 不用 TextFormat：它只有幾個輪流使用的暫存區，和同一行的其他文字一起用會被覆蓋 */
-    int length = snprintf(text, sizeof text, "New character unlocked:");
+    int length = snprintf(text, sizeof text, "Unlock in CHARACTERS:");
     bool first = true;
     for (int id = 0; id < CHARACTER_COUNT; id++) {
         if (!(g->new_unlocks & (1u << id))) continue;

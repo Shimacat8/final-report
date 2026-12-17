@@ -10,7 +10,14 @@ void shop_update(GameState *g, const GameInput *in);
 /* 解鎖角色要在單局跑到的公尺數，A 為 0。 */
 int shop_unlock_meters(CharacterId id);
 
-/* 一局結束時呼叫：最高分達到門檻的角色就解鎖，記在 new_unlocks。 */
-void shop_check_unlocks(GameState *g);
+/* 還沒解鎖、但最高分已達到門檻，在角色畫面按 Enter 就能解鎖。 */
+bool shop_can_unlock(const GameState *g, CharacterId id);
+
+/* 一局結束、最高分更新後呼叫：old_best 是這局之前的最高分。
+   本局才達到門檻、還沒解鎖的角色記在 new_unlocks；不會自動解鎖。 */
+void shop_note_unlockable(GameState *g, int old_best);
+
+/* 由 game_update 在 PHASE_CHARACTER 時每格呼叫，讓解鎖的淡出效果倒數。 */
+void shop_tick(GameState *g, float dt);
 
 #endif
