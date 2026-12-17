@@ -118,10 +118,17 @@
 #define MAGNET_PULL_SPEED       900.0f  /* 金幣飛向玩家的速度，px/s */
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 
-/* 角色：單局跑到這個距離就解鎖（暫定）。技能（M2.5）的持續時間等數值製作時再加。 */
+/* 角色：單局跑到這個距離就解鎖（暫定） */
 #define UNLOCK_METERS_B         500
 #define UNLOCK_METERS_C         1000
-#define SKILL_KEY               'X'     /* 只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
-#define SKILL_ENERGY_METERS     300     /* 跑多遠能量集滿（暫定） */
+
+/* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
+#define SKILL_ENERGY_METERS     1000    /* 跑多遠能量集滿，技能期間不累積 */
+#define SKILL_B_SECONDS         5.0f    /* B：畫面上的障礙變成金幣 */
+#define SKILL_C_SECONDS         3.0f    /* C：無敵衝刺 */
+#define DASH_SPEED_SCALE        2.0f    /* 衝刺時畫面捲動是平常的幾倍 */
+#define DASH_HEIGHT             200.0f  /* 衝刺時腳離地面的高度，高過上層道路 */
+#define DASH_RISE_SPEED         700.0f  /* 飛到衝刺高度的速度，px/s */
+#define DASH_SAFE_SECONDS       1.2f    /* 衝刺結束落地後，這段時間內的障礙會先變成金幣 */
 
 #endif

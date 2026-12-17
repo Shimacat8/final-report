@@ -29,7 +29,6 @@ typedef struct {
     bool menu_down_pressed;
     bool confirm_pressed;
     bool wall_pressed;      /* 破牆鍵 WALL_KEY */
-    bool skill_pressed;     /* 技能鍵 SKILL_KEY */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -44,7 +43,7 @@ enum {
     EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
-    EVENT_SKILL     = 1 << 10,  /* 發動角色技能 */
+    EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
     EVENT_UNLOCK    = 1 << 11   /* 一局結束時解鎖了新角色 */
 };
 
@@ -137,7 +136,7 @@ typedef struct {
     bool      shield_ready;     /* 身上有護盾 */
     float     invincible_time;  /* 剩餘無敵秒數 */
 
-    float     skill_energy;     /* 0 到 1，滿了才能發動技能 */
+    float     skill_energy;     /* 0 到 1，集滿就自動發動技能。角色 A 一直是 0 */
     float     skill_time;       /* 技能剩餘秒數，0 表示沒有發動 */
 
     Progress  progress;
@@ -168,5 +167,14 @@ Box game_item_box(const Item *item);
 
 /* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
 bool game_wall_armed(const GameState *g, const Obstacle *o);
+
+/* 角色技能的持續秒數，沒有技能（A）時為 0。能量條顯示剩餘時間用。 */
+float game_skill_seconds(CharacterId id);
+
+/* 是否正在發動技能 */
+bool game_skill_active(const GameState *g);
+
+/* C 是否正在衝刺：無敵、不能操作 */
+bool game_dashing(const GameState *g);
 
 #endif

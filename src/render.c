@@ -28,17 +28,18 @@ typedef struct {
     const char *name;
     Color       color;          /* 方塊版的代表色，M4 換成角色圖片 */
     const char *skill;
+    const char *skill_name;     /* 能量條上的名稱 */
     const char *lines[3];
 } CharacterInfo;
 
 static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
     [CHARACTER_A] = { "Character A", {  49, 130, 206, 255 },
-                      "No skill", { "The classic runner.", "", "" } },
+                      "No skill", "", { "The classic runner.", "", "" } },
     [CHARACTER_B] = { "Character B", {  56, 161, 105, 255 },
-                      "Skill: Coin Touch", { "Turns obstacles into coins", "for a while.",
+                      "Skill: Coin Touch", "COIN TOUCH", { "Turns obstacles into coins", "for a while.",
                                              "Also pulls in coins like a magnet." } },
     [CHARACTER_C] = { "Character C", { 214,  63, 140, 255 },
-                      "Skill: Dash", { "Invincible: flies forward fast through",
+                      "Skill: Dash", "DASH", { "Invincible: flies forward fast through",
                                        "every obstacle. No control while dashing.",
                                        "Also pulls in coins like a magnet." } },
 };
@@ -144,6 +145,31 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     }
 }
 
+/* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
+static void draw_skill_effect(const GameState *g, Box p, Color body)
+{
+    if (!game_skill_active(g)) return;
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+
+    if (!game_dashing(g)) {
+        float pulse = 44.0f + 4.0f * sinf(g->phase_time * 12.0f);
+        DrawCircleV(center, pulse, Fade(body, 0.18f));
+        DrawRing(center, pulse - 3.0f, pulse, 0.0f, 360.0f, 32, Fade(body, 0.6f));
+        return;
+    }
+
+    for (int i = 1; i <= 3; i++) {
+        Rectangle ghost = { p.x - 18.0f * (float)i, p.y, p.w, p.h };
+        DrawRectangleRec(ghost, Fade(body, 0.3f - 0.08f * (float)i));
+    }
+    /* 速度線：每條的高度固定，橫向依距離捲動 */
+    for (int i = 0; i < 8; i++) {
+        float y = 40.0f + (float)((i * 97) % 380);
+        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 120.0f);
+        DrawRectangleRec((Rectangle){ x, y, 90.0f, 2.0f }, Fade(MUTED, 0.6f));
+    }
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[] = {
@@ -208,9 +234,9 @@ static void draw_world(const GameState *g)
         draw_item_icon(item->type, item->x, item->y + bob, 1.0f);
     }
 
-    /* TODO(M2.5)：技能特效（skill_time） */
     Box p = game_player_box(g);
     Color body = CHARACTERS[g->progress.character_selected].color;
+    draw_skill_effect(g, p, body);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, body);
     DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
@@ -222,10 +248,30 @@ static void draw_world(const GameState *g)
     }
 }
 
+/* 能量條，只有選用有技能的角色（B、C）時才顯示。集氣時顯示能量，發動後顯示剩餘時間。 */
+static void draw_skill_bar(const GameState *g)
+{
+    CharacterId who = g->progress.character_selected;
+    float seconds = game_skill_seconds(who);
+    if (seconds <= 0.0f) return;
+
+    const CharacterInfo *c = &CHARACTERS[who];
+    const int w = 220, h = 12, x = (LOGIC_WIDTH - w) / 2, y = 44;
+    bool  active = game_skill_active(g);
+    float fill = active ? g->skill_time / seconds : g->skill_energy;
+    bool  blink = active && (int)(g->phase_time * 8.0f) % 2 == 0;
+
+    if (active) text_center(TextFormat("%s!", c->skill_name), 18, 20, blink ? ACCENT : INK);
+    else text_center(TextFormat("%s  %d%%", c->skill_name, (int)(g->skill_energy * 100.0f)), 20, 16, MUTED);
+    DrawRectangle(x - 2, y - 2, w + 4, h + 4, MUTED);
+    DrawRectangle(x, y, w, h, GROUND);
+    DrawRectangle(x, y, (int)((float)w * fill), h, blink ? Fade(c->color, 0.6f) : c->color);
+}
+
 static void draw_hud(const GameState *g)
 {
-    /* TODO(M2.5)：能量條（skill_energy），只有選用 B 或 C 時才顯示 */
     draw_wallet(g);
+    draw_skill_bar(g);
 
     /* 道具狀態：磁鐵剩餘時間、護盾 */
     int x = 34;
@@ -314,7 +360,10 @@ static void draw_characters(const GameState *g)
     draw_preview(c, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
-    if (cursor != CHARACTER_A) DrawText("Charge by running, then press X.", info_x, 440, 18, MUTED);
+    if (cursor != CHARACTER_A) {
+        DrawText(TextFormat("Charges as you run: fires by itself every %d m.", SKILL_ENERGY_METERS),
+                 info_x, 440, 18, MUTED);
+    }
 
     const char *action;
     if (cursor == (int)g->progress.character_selected) action = "In use";
@@ -351,7 +400,8 @@ static void draw_help(void)
         "The distance is your score.",
         "",
         "Run far in a single run to",
-        "unlock new characters.",
+        "unlock new characters. Their skill",
+        "fires when the energy bar is full.",
         "",
         "Hidden spikes: coins in an arch",
         "mean jump, coins dipping down",
