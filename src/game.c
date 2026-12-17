@@ -586,8 +586,10 @@ static void update_menu(GameState *g, const GameInput *in)
 
     switch ((MenuItem)g->menu_cursor) {
     case MENU_START:     start_run(g); break;
-    case MENU_CHARACTER: set_phase(g, PHASE_CHARACTER); break;
-    case MENU_SHOP:      set_phase(g, PHASE_SHOP); break;
+    case MENU_CHARACTER:
+        g->character_cursor = (int)g->progress.character_selected;
+        set_phase(g, PHASE_CHARACTER);
+        break;
     case MENU_QUIT:      g->quit_requested = true; break;
     case MENU_COUNT:     break;
     }
@@ -634,13 +636,9 @@ void game_update(GameState *g, const GameInput *in, float dt)
     case PHASE_PLAYING:   update_playing(g, in, dt); break;
     case PHASE_PAUSED:    update_paused(g, in); break;
     case PHASE_GAME_OVER: update_game_over(g, in); break;
-    case PHASE_SHOP:
+    case PHASE_CHARACTER:
         if (in->back_pressed) set_phase(g, PHASE_MENU);
         else shop_update(g, in);
-        break;
-    case PHASE_CHARACTER:
-        /* TODO(M2)：選用與解鎖角色 */
-        if (in->back_pressed) set_phase(g, PHASE_MENU);
         break;
     }
 }

@@ -9,15 +9,14 @@
 
 typedef enum {
     PHASE_MENU,         /* 主畫面 */
-    PHASE_CHARACTER,    /* 選擇角色 */
-    PHASE_SHOP,
+    PHASE_CHARACTER,    /* 角色畫面：預覽、購買、選用 */
     PHASE_PLAYING,
     PHASE_PAUSED,
     PHASE_GAME_OVER
 } GamePhase;
 
 /* 主畫面選項，依顯示順序 */
-typedef enum { MENU_START, MENU_CHARACTER, MENU_SHOP, MENU_QUIT, MENU_COUNT } MenuItem;
+typedef enum { MENU_START, MENU_CHARACTER, MENU_QUIT, MENU_COUNT } MenuItem;
 
 typedef struct {
     bool jump_pressed;      /* pressed：這一刻剛按下 */
@@ -42,17 +41,13 @@ enum {
     EVENT_DENIED    = 1 << 7    /* 金幣不足 */
 };
 
-typedef enum { ITEM_NONE, ITEM_MAGNET, ITEM_SHIELD, ITEM_COUNT } ItemId;
-
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
 
 /* 重玩時保留的資料。不存檔，關閉遊戲就歸零。 */
 typedef struct {
     int         high_score;             /* 公尺 */
     int         coins;
-    unsigned    items_unlocked;         /* 第 n 個位元代表 ItemId n */
     unsigned    characters_unlocked;    /* 第 n 個位元代表 CharacterId n */
-    ItemId      item_selected;
     CharacterId character_selected;
 } Progress;
 
@@ -120,7 +115,7 @@ typedef struct {
 
     Progress  progress;
     int       menu_cursor;      /* MenuItem */
-    int       shop_cursor;
+    int       character_cursor; /* 角色畫面目前預覽的角色，CharacterId */
     bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;
