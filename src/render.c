@@ -300,8 +300,8 @@ static void draw_help(void)
         "mean jump, coins dipping down",
         "mean duck.",
         "",
-        "Upper road: jump on at its start",
-        "or through a hole.",
+        "Brick walls can't be jumped or",
+        "ducked: press F to break them.",
     };
     const int left = 50, right = 560;
 
