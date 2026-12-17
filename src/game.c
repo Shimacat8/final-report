@@ -1,5 +1,6 @@
 #include "game.h"
 
+#include <math.h>
 #include <stddef.h>
 
 #include "shop.h"
@@ -125,6 +126,27 @@ static bool hits_obstacle(const GameState *g)
     return false;
 }
 
+/* 磁鐵：畫面上的金幣都飛向玩家 */
+static void pull_coins(GameState *g, float dt)
+{
+    Box   p = game_player_box(g);
+    float px = p.x + p.w / 2.0f, py = p.y + p.h / 2.0f;
+    for (int i = 0; i < MAX_COINS; i++) {
+        Coin *c = &g->coins[i];
+        if (!c->active || c->x > LOGIC_WIDTH) continue;
+        float dx = px - c->x, dy = py - c->y;
+        float length = sqrtf(dx * dx + dy * dy);
+        float move = MAGNET_PULL_SPEED * dt;
+        if (length <= move) {
+            c->x = px;
+            c->y = py;
+        } else {
+            c->x += dx / length * move;
+            c->y += dy / length * move;
+        }
+    }
+}
+
 static void collect_coins(GameState *g)
 {
     Box p = game_player_box(g);
@@ -137,6 +159,24 @@ static void collect_coins(GameState *g)
             g->progress.coins++;
             g->events |= EVENT_COIN;
         }
+    }
+}
+
+Box game_item_box(const Item *item)
+{
+    return (Box){ item->x - ITEM_SIZE / 2.0f, item->y - ITEM_SIZE / 2.0f, ITEM_SIZE, ITEM_SIZE };
+}
+
+static void collect_items(GameState *g)
+{
+    Box p = game_player_box(g);
+    for (int i = 0; i < MAX_ITEMS; i++) {
+        Item *item = &g->items[i];
+        if (!item->active || !overlaps(p, game_item_box(item))) continue;
+        item->active = false;
+        g->events |= EVENT_ITEM;
+        if (item->type == ITEM_MAGNET) g->magnet_time = MAGNET_SECONDS;    /* 重新計時 */
+        else g->shield_ready = true;                                        /* 最多一層 */
     }
 }
 
@@ -316,12 +356,39 @@ static bool is_jumped_over(const Obstacle *o)
     return o->type == OBSTACLE_SMALL || o->type == OBSTACLE_LARGE;
 }
 
+static bool magnet_on(const GameState *g)
+{
+    return g->magnet_time > 0.0f;
+}
+
+/* 道具放在空檔中間，站著跑就撿得到 */
+static void add_item(GameState *g, float x)
+{
+    for (int i = 0; i < MAX_ITEMS; i++) {
+        if (g->items[i].active) continue;
+        g->items[i] = (Item){
+            .active = true,
+            .type = rng_float(g) < ITEM_MAGNET_CHANCE ? ITEM_MAGNET : ITEM_SHIELD,
+            .x = x, .y = GROUND_Y - PLAYER_STAND_H / 2.0f,
+        };
+        return;
+    }
+}
+
 static void spawn_single(GameState *g, float x)
 {
     Obstacle o = make_obstacle(g, x, GROUND_Y, g->speed);
     float gap = random_gap(g, g->speed);
     float w = add_obstacle_run(g, &o, g->speed, 2.0f * LOGIC_WIDTH, true).w;
-    if (rng_float(g) < COIN_GROUP_CHANCE) spawn_coins(g, x, w, GROUND_Y, is_jumped_over(&o), gap, g->speed);
+
+    /* 到了道具的距離，就放在這組障礙後面的空檔，這個空檔不放金幣。
+     * 距離是固定刻度（500、1000…公尺），延後不會累積，平均仍是每 500 公尺一個。 */
+    if (g->distance >= g->next_item_distance) {
+        add_item(g, x + w + gap / 2.0f);
+        g->next_item_distance += ITEM_INTERVAL_METERS * PX_PER_METER;
+    } else if (magnet_on(g) || rng_float(g) < COIN_GROUP_CHANCE) {
+        spawn_coins(g, x, w, GROUND_Y, is_jumped_over(&o), gap, g->speed);
+    }
     g->spawn_distance += w + gap;
 }
 
@@ -461,8 +528,9 @@ static void spawn_lower_lane(GameState *g, float x, float length, bool coins,
 /* 一次生成整條道路，以及上下兩層的障礙與金幣。 */
 static void spawn_road(GameState *g, float x)
 {
-    /* 金幣：只有上層、只有下層、兩層都有，機率相同 */
+    /* 金幣：只有上層、只有下層、兩層都有，機率相同。磁鐵期間兩層都有。 */
     int  reward = rng_range(g, 0, 2);
+    if (magnet_on(g)) reward = 2;
     Hole holes[ROAD_HOLES_MAX];
     int  hole_count = rng_float(g) < ROAD_HOLE_CHANCE ? rng_range(g, 1, ROAD_HOLES_MAX) : 0;
 
@@ -476,9 +544,13 @@ static void spawn(GameState *g, float x)
     int free_sections = 0;
     for (int i = 0; i < MAX_ROADS; i++) free_sections += !g->roads[i].active;
 
-    if (g->score >= ROAD_MIN_METERS && free_sections > ROAD_HOLES_MAX && rng_float(g) < ROAD_CHANCE) {
+    /* 該放道具了：這次一定是一般障礙，道具放在它後面的空檔 */
+    if (g->distance >= g->next_item_distance) {
+        spawn_single(g, x);
+    } else if (g->score >= ROAD_MIN_METERS && free_sections > ROAD_HOLES_MAX && rng_float(g) < ROAD_CHANCE) {
         spawn_road(g, x);
-    } else if (g->score >= TRAP_MIN_METERS && rng_float(g) < TRAP_CHANCE) {
+    } else if (g->score >= TRAP_MIN_METERS && rng_float(g) < TRAP_CHANCE && !magnet_on(g)) {
+        /* 磁鐵會吸走預告的金幣，所以期間不放陷阱 */
         spawn_trap(g, x);
     } else if (g->score >= WALL_MIN_METERS && rng_float(g) < WALL_CHANCE) {
         spawn_wall(g, x);
@@ -575,7 +647,9 @@ static void update_world(GameState *g, float dt)
         Obstacle *o = &g->obstacles[i];
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
-        if (o->hidden > 0.0f && o->x - (PLAYER_X + PLAYER_STAND_W) <= g->speed * TRAP_REVEAL_SECONDS) {
+        /* 磁鐵期間預告的金幣會被吸走，已經生成的陷阱直接刺出 */
+        bool near = o->x - (PLAYER_X + PLAYER_STAND_W) <= g->speed * TRAP_REVEAL_SECONDS;
+        if (o->hidden > 0.0f && (near || magnet_on(g))) {
             o->hidden -= dt / TRAP_THRUST_SECONDS;
             if (o->hidden < 0.0f) o->hidden = 0.0f;
         }
@@ -589,6 +663,11 @@ static void update_world(GameState *g, float dt)
         Coin *c = &g->coins[i];
         c->x -= dx;
         if (c->x + COIN_RADIUS < 0.0f) c->active = false;
+    }
+    for (int i = 0; i < MAX_ITEMS; i++) {
+        Item *item = &g->items[i];
+        item->x -= dx;
+        if (item->x + ITEM_SIZE / 2.0f < 0.0f) item->active = false;
     }
 
     g->spawn_distance -= dx;
@@ -606,16 +685,28 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
     update_world(g, dt);
     break_wall(g, in->wall_pressed);
     enter_road(g);
+    collect_items(g);
+    if (magnet_on(g)) {
+        pull_coins(g, dt);
+        g->magnet_time -= dt;
+        if (g->magnet_time < 0.0f) g->magnet_time = 0.0f;
+    }
     collect_coins(g);
-    /* TODO(M2)：生成、移動、撿取道具；磁鐵計時、填滿金幣、吸取金幣；護盾擋下碰撞 */
     /* TODO(M2.5)：依距離累積 skill_energy；in->skill_pressed 發動技能；skill_time 計時 */
 
     if (g->invincible_time > 0.0f) {
         g->invincible_time -= dt;
+        if (g->invincible_time < 0.0f) g->invincible_time = 0.0f;
     } else if (hits_obstacle(g)) {
-        record_score(g);
-        g->events |= EVENT_DEATH;
-        set_phase(g, PHASE_GAME_OVER);
+        if (g->shield_ready) {          /* 護盾擋下，接著短暫無敵，才能離開障礙 */
+            g->shield_ready = false;
+            g->invincible_time = SHIELD_INVINCIBLE;
+            g->events |= EVENT_SHIELD;
+        } else {
+            record_score(g);
+            g->events |= EVENT_DEATH;
+            set_phase(g, PHASE_GAME_OVER);
+        }
     }
 }
 

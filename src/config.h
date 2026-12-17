@@ -112,7 +112,9 @@
 #define MAX_ITEMS               4
 #define ITEM_INTERVAL_METERS    500
 #define ITEM_SIZE               32.0f   /* 道具的邊長 */
+#define ITEM_MAGNET_CHANCE      0.7f    /* 磁鐵的機率，其餘是護盾（磁鐵:護盾 約 2.3:1） */
 #define MAGNET_SECONDS          10.0f   /* 磁鐵持續秒數（暫定） */
+#define MAGNET_PULL_SPEED       900.0f  /* 畫面上的金幣飛向玩家的速度，px/s */
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 
 /* 角色價格與技能（M2.5）。技能持續時間等數值製作時再加。 */

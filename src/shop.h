@@ -7,4 +7,7 @@
 /* 由 game_update 在 PHASE_CHARACTER 時呼叫，ESC 由 game_update 處理。 */
 void shop_update(GameState *g, const GameInput *in);
 
+/* 角色的價格，A 為 0。 */
+int shop_price(CharacterId id);
+
 #endif

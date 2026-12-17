@@ -1,7 +1,11 @@
 /* 方塊版畫面。M4 會換成圖片，並改為 1920×1080 繪製。 */
 #include "render.h"
 
+#include <math.h>
+
 #include "raylib.h"
+
+#include "shop.h"
 
 static const Color SKY       = { 240, 244, 248, 255 };
 static const Color INK       = {  45,  55,  72, 255 };
@@ -16,6 +20,28 @@ static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 static const Color WALL      = { 160,  98,  72, 255 };
 static const Color MORTAR    = { 120,  70,  52, 255 };
+static const Color SHIELD    = {  49, 151, 149, 255 };
+
+/* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
+typedef struct {
+    const char *name;
+    Color       color;          /* 方塊版的代表色，M4 換成角色圖片 */
+    const char *skill;
+    const char *lines[3];
+} CharacterInfo;
+
+static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
+    [CHARACTER_A] = { "Character A", {  49, 130, 206, 255 },
+                      "No skill", { "The classic runner.", "", "" } },
+    [CHARACTER_B] = { "Character B", {  56, 161, 105, 255 },
+                      "Skill: Coin Touch", { "Turns obstacles into coins", "for a while.",
+                                             "Also pulls in coins like a magnet." } },
+    [CHARACTER_C] = { "Character C", { 214,  63, 140, 255 },
+                      "Skill: Dash", { "Invincible: flies forward fast through",
+                                       "every obstacle. No control while dashing.",
+                                       "Also pulls in coins like a magnet." } },
+};
+
 
 bool render_init(void)
 {
@@ -100,6 +126,23 @@ static void draw_wall(const GameState *g, const Obstacle *o)
     DrawText(name, (int)(key.x + (size - (float)MeasureText(name, 30)) / 2.0f), (int)key.y + 6, 30, ink);
 }
 
+/* 道具圖示：磁鐵是 U 形，護盾是圓形 */
+static void draw_item_icon(ItemType type, float x, float y, float scale)
+{
+    if (type == ITEM_MAGNET) {
+        float r = 14.0f * scale, w = 7.0f * scale, leg = 10.0f * scale;
+        DrawRing((Vector2){ x, y }, r - w, r, 0.0f, 180.0f, 16, FLYER);
+        DrawRectangleRec((Rectangle){ x - r, y - leg, w, leg }, FLYER);
+        DrawRectangleRec((Rectangle){ x + r - w, y - leg, w, leg }, FLYER);
+        DrawRectangleRec((Rectangle){ x - r, y - leg - 5.0f * scale, w, 5.0f * scale }, GROUND);
+        DrawRectangleRec((Rectangle){ x + r - w, y - leg - 5.0f * scale, w, 5.0f * scale }, GROUND);
+    } else {
+        DrawCircleV((Vector2){ x, y }, 15.0f * scale, SHIELD);
+        DrawCircleV((Vector2){ x, y }, 10.0f * scale, RAYWHITE);
+        DrawCircleV((Vector2){ x, y }, 6.0f * scale, SHIELD);
+    }
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[] = {
@@ -156,17 +199,42 @@ static void draw_world(const GameState *g)
         }
     }
 
-    /* TODO(M2)：畫地圖道具（items）、磁鐵效果（magnet_time）、護盾特效（shield_ready） */
+    for (int i = 0; i < MAX_ITEMS; i++) {
+        const Item *item = &g->items[i];
+        if (!item->active) continue;
+        /* 上下浮動，比較像可以撿的東西 */
+        float bob = sinf(g->distance / 40.0f) * 3.0f;
+        draw_item_icon(item->type, item->x, item->y + bob, 1.0f);
+    }
+
     /* TODO(M2.5)：技能特效（skill_time） */
     Box p = game_player_box(g);
-    DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, PLAYER);
+    Color body = CHARACTERS[g->progress.character_selected].color;
+    if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
+    DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, body);
     DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
+
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    if (g->shield_ready) {
+        DrawCircleV(center, 36.0f, Fade(SHIELD, 0.2f));
+        DrawRing(center, 33.0f, 36.0f, 0.0f, 360.0f, 32, SHIELD);
+    }
 }
 
 static void draw_hud(const GameState *g)
 {
     /* TODO(M2.5)：能量條（skill_energy），只有選用 B 或 C 時才顯示 */
     draw_wallet(g);
+
+    /* 道具狀態：磁鐵剩餘時間、護盾 */
+    int x = 34;
+    if (g->magnet_time > 0.0f) {
+        draw_item_icon(ITEM_MAGNET, (float)x, 78.0f, 0.8f);
+        DrawRectangle(x + 20, 72, 80, 10, GROUND);
+        DrawRectangle(x + 20, 72, (int)(80.0f * g->magnet_time / MAGNET_SECONDS), 10, FLYER);
+        x += 120;
+    }
+    if (g->shield_ready) draw_item_icon(ITEM_SHIELD, (float)x, 76.0f, 0.8f);
 
     /* 剛過里程碑時分數閃爍 */
     bool recent = g->score >= MILESTONE_METERS && g->score % MILESTONE_METERS < 10;
@@ -197,32 +265,11 @@ static void draw_menu(const GameState *g)
     text_center("UP / DOWN: select     ENTER or SPACE: confirm", 480, 20, INK);
 }
 
-/* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
-typedef struct {
-    const char *name;
-    Color       color;          /* 方塊版的代表色，M4 換成角色圖片 */
-    int         price;
-    const char *skill;
-    const char *lines[3];
-} CharacterInfo;
-
-static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
-    [CHARACTER_A] = { "Character A", {  49, 130, 206, 255 }, 0,
-                      "No skill", { "The classic runner.", "", "" } },
-    [CHARACTER_B] = { "Character B", {  56, 161, 105, 255 }, PRICE_CHARACTER_B,
-                      "Skill: Coin Touch", { "Turns obstacles into coins", "for a while.",
-                                             "Also pulls in coins like a magnet." } },
-    [CHARACTER_C] = { "Character C", { 214,  63, 140, 255 }, PRICE_CHARACTER_C,
-                      "Skill: Dash", { "Invincible: flies forward fast through",
-                                       "every obstacle. No control while dashing.",
-                                       "Also pulls in coins like a magnet." } },
-};
-
 static const char *character_status(const GameState *g, int id)
 {
     if (id == (int)g->progress.character_selected) return "In use";
     if (g->progress.characters_unlocked & (1u << id)) return "Owned";
-    return TextFormat("%d coins", CHARACTERS[id].price);
+    return TextFormat("%d coins", shop_price((CharacterId)id));
 }
 
 /* 預覽框：M4 換成角色的跑步動畫 */
@@ -259,7 +306,10 @@ static void draw_characters(const GameState *g)
         DrawRectangle(list_x + 14, y + 14, 20, 28, CHARACTERS[i].color);
         Color text = i == cursor ? RAYWHITE : INK;
         DrawText(CHARACTERS[i].name, list_x + 46, y + 17, 22, text);
-        text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, i == cursor ? RAYWHITE : MUTED);
+        bool  locked = !(g->progress.characters_unlocked & (1u << i));
+        bool  poor = locked && g->progress.coins < shop_price((CharacterId)i);
+        Color note = poor ? (i == cursor ? COIN : FLYER) : i == cursor ? RAYWHITE : MUTED;
+        text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
     }
 
     draw_preview(c, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
@@ -267,7 +317,12 @@ static void draw_characters(const GameState *g)
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
     if (cursor != CHARACTER_A) DrawText("Charge by running, then press X.", info_x, 440, 18, MUTED);
 
-    text_center("UP / DOWN: browse     ENTER: buy / use (coming soon)     ESC: back", 495, 18, INK);
+    const char *action;
+    if (cursor == (int)g->progress.character_selected) action = "In use";
+    else if (g->progress.characters_unlocked & (1u << cursor)) action = "ENTER: use";
+    else if (g->progress.coins >= shop_price((CharacterId)cursor)) action = TextFormat("ENTER: buy for %d coins", shop_price((CharacterId)cursor));
+    else action = TextFormat("Need %d more coins", shop_price((CharacterId)cursor) - g->progress.coins);
+    text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", action), 495, 18, INK);
 }
 
 /* 按鍵外框，回傳右邊的 x，方便接著畫下一個 */

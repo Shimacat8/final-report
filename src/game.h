@@ -159,6 +159,9 @@ Box game_player_box(const GameState *g);
 /* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
 Box game_obstacle_box(const Obstacle *o);
 
+/* 道具的範圍 */
+Box game_item_box(const Item *item);
+
 /* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
 bool game_wall_armed(const GameState *g, const Obstacle *o);
 
