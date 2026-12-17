@@ -42,14 +42,19 @@ static void start_run(GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) g->obstacles[i].active = false;
     for (int i = 0; i < MAX_ROADS; i++) g->roads[i].active = false;
     for (int i = 0; i < MAX_COINS; i++) g->coins[i].active = false;
+    for (int i = 0; i < MAX_ITEMS; i++) g->items[i].active = false;
     g->speed = SPEED_START;
     g->distance = 0.0f;
     g->score = 0;
     g->run_coins = 0;
     g->new_record = false;
     g->spawn_distance = FIRST_SPAWN_DISTANCE;
+    g->next_item_distance = ITEM_INTERVAL_METERS * PX_PER_METER;
+    g->magnet_time = 0.0f;
     g->shield_ready = false;
     g->invincible_time = 0.0f;
+    g->skill_energy = 0.0f;
+    g->skill_time = 0.0f;
     set_phase(g, PHASE_PLAYING);
 }
 
@@ -602,6 +607,8 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
     break_wall(g, in->wall_pressed);
     enter_road(g);
     collect_coins(g);
+    /* TODO(M2)：生成、移動、撿取道具；磁鐵計時、填滿金幣、吸取金幣；護盾擋下碰撞 */
+    /* TODO(M2.5)：依距離累積 skill_energy；in->skill_pressed 發動技能；skill_time 計時 */
 
     if (g->invincible_time > 0.0f) {
         g->invincible_time -= dt;

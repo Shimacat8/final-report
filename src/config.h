@@ -108,10 +108,17 @@
 #define COIN_RADIUS         10.0f
 #define COIN_SPACING        36.0f
 
-/* 道具與角色價格 */
-#define MAGNET_RADIUS       150.0f
-#define SHIELD_INVINCIBLE   1.0f    /* 護盾擋下碰撞後的無敵秒數 */
-#define PRICE_CHARACTER_B   50
-#define PRICE_CHARACTER_C   150
+/* 地圖道具（M2）：每隔一段距離出現磁鐵或護盾 */
+#define MAX_ITEMS               4
+#define ITEM_INTERVAL_METERS    500
+#define ITEM_SIZE               32.0f   /* 道具的邊長 */
+#define MAGNET_SECONDS          10.0f   /* 磁鐵持續秒數（暫定） */
+#define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
+
+/* 角色價格與技能（M2.5）。技能持續時間等數值製作時再加。 */
+#define PRICE_CHARACTER_B       50
+#define PRICE_CHARACTER_C       150
+#define SKILL_KEY               'X'     /* 只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
+#define SKILL_ENERGY_METERS     300     /* 跑多遠能量集滿（暫定） */
 
 #endif

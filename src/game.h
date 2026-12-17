@@ -29,6 +29,7 @@ typedef struct {
     bool menu_down_pressed;
     bool confirm_pressed;
     bool wall_pressed;      /* 破牆鍵 WALL_KEY */
+    bool skill_pressed;     /* 技能鍵 SKILL_KEY */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -41,7 +42,9 @@ enum {
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
     EVENT_PURCHASE  = 1 << 6,
     EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
-    EVENT_WALL_BREAK = 1 << 8   /* 破牆 */
+    EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
+    EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
+    EVENT_SKILL     = 1 << 10   /* 發動角色技能 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -95,6 +98,15 @@ typedef struct {
     float x, y;                 /* 中心點 */
 } Coin;
 
+typedef enum { ITEM_MAGNET, ITEM_SHIELD, ITEM_TYPE_COUNT } ItemType;
+
+/* 地圖上的道具，大小為 ITEM_SIZE */
+typedef struct {
+    bool     active;
+    ItemType type;
+    float    x, y;              /* 中心點 */
+} Item;
+
 typedef struct {
     float x, y, w, h;           /* 左上角與大小 */
 } Box;
@@ -107,6 +119,7 @@ typedef struct {
     Obstacle  obstacles[MAX_OBSTACLES];
     Road      roads[MAX_ROADS];
     Coin      coins[MAX_COINS];
+    Item      items[MAX_ITEMS];
 
     float     speed;            /* px/s */
     float     distance;         /* px */
@@ -115,8 +128,13 @@ typedef struct {
     bool      new_record;       /* 本局是否刷新最高分，結束畫面用 */
     float     spawn_distance;   /* 再前進多少 px 生成下一組障礙 */
 
-    bool      shield_ready;
+    float     next_item_distance;   /* distance 到這個值時生成下一個道具，px */
+    float     magnet_time;      /* 磁鐵剩餘秒數，0 表示沒有 */
+    bool      shield_ready;     /* 身上有護盾 */
     float     invincible_time;  /* 剩餘無敵秒數 */
+
+    float     skill_energy;     /* 0 到 1，滿了才能發動技能 */
+    float     skill_time;       /* 技能剩餘秒數，0 表示沒有發動 */
 
     Progress  progress;
     int       menu_cursor;      /* MenuItem */
