@@ -61,14 +61,15 @@ static void start_run(GameState *g)
     set_phase(g, PHASE_PLAYING);
 }
 
-/* 一局結束時（撞到，或從暫停回主畫面）呼叫：更新最高分並解鎖角色 */
+/* 一局結束時（撞到，或從暫停回主畫面）呼叫：更新最高分，記下可以去解鎖的角色 */
 static void record_score(GameState *g)
 {
+    int old_best = g->progress.high_score;
     if (g->score > g->progress.high_score) {
         g->progress.high_score = g->score;
         g->new_record = true;
     }
-    shop_check_unlocks(g);
+    shop_note_unlockable(g, old_best);
 }
 
 /* ---------- 技能狀態 ---------- */
@@ -939,6 +940,7 @@ static void update_menu(GameState *g, const GameInput *in)
     case MENU_START:     start_run(g); break;
     case MENU_CHARACTER:
         g->character_cursor = (int)g->progress.character_selected;
+        for (int id = 0; id < CHARACTER_COUNT; id++) g->unlock_fade[id] = 0.0f;
         set_phase(g, PHASE_CHARACTER);
         break;
     case MENU_HELP:      set_phase(g, PHASE_HELP); break;
@@ -989,6 +991,7 @@ void game_update(GameState *g, const GameInput *in, float dt)
     case PHASE_PAUSED:    update_paused(g, in); break;
     case PHASE_GAME_OVER: update_game_over(g, in); break;
     case PHASE_CHARACTER:
+        shop_tick(g, dt);
         if (in->back_pressed) set_phase(g, PHASE_MENU);
         else shop_update(g, in);
         break;
