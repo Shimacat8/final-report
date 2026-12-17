@@ -71,6 +71,33 @@ static void record_score(GameState *g)
     shop_check_unlocks(g);
 }
 
+/* ---------- 技能狀態 ---------- */
+
+float game_skill_seconds(CharacterId id)
+{
+    switch (id) {
+    case CHARACTER_B: return SKILL_B_SECONDS;
+    case CHARACTER_C: return SKILL_C_SECONDS;
+    default:          return 0.0f;
+    }
+}
+
+bool game_skill_active(const GameState *g)
+{
+    return g->skill_time > 0.0f;
+}
+
+bool game_dashing(const GameState *g)
+{
+    return game_skill_active(g) && g->progress.character_selected == CHARACTER_C;
+}
+
+/* 道具的磁鐵，或 B、C 的技能 */
+static bool magnet_on(const GameState *g)
+{
+    return g->magnet_time > 0.0f || game_skill_active(g);
+}
+
 /* ---------- 碰撞 ---------- */
 
 static bool overlaps(Box a, Box b)
@@ -93,10 +120,15 @@ Box game_obstacle_box(const Obstacle *o)
     return (Box){ o->x, y, o->w, h };
 }
 
+bool game_obstacle_solid(const Obstacle *o)
+{
+    return o->active && !o->knocked && !o->shattered;
+}
+
 bool game_wall_armed(const GameState *g, const Obstacle *o)
 {
     (void)g;
-    return o->active && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
+    return game_obstacle_solid(o) && o->type == OBSTACLE_WALL && o->x < LOGIC_WIDTH && o->x + o->w > PLAYER_X;
 }
 
 /* 按一次打破最近的一面牆；牆還沒出現在畫面上時按沒有效果。 */
@@ -125,7 +157,7 @@ static bool hits_obstacle(const GameState *g)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
+        if (game_obstacle_solid(o) && o->hidden < 1.0f && overlaps(p, game_obstacle_box(o))) return true;
     }
     return false;
 }
@@ -298,6 +330,27 @@ static void add_coin(GameState *g, float x, float y)
     }
 }
 
+/* 障礙變成排滿它範圍的金幣（B 的技能、C 落地前清出空地）。藏著的陷阱也算。
+ * 障礙本身炸成粒子散開，SHATTER_SECONDS 後才消失。 */
+static void obstacle_to_coins(GameState *g, Obstacle *o)
+{
+    int cols = (int)(o->w / COIN_SPACING + 0.5f);
+    int rows = (int)(o->h / COIN_SPACING + 0.5f);
+    if (cols < 1) cols = 1;
+    if (rows < 1) rows = 1;
+    if (rows > 3) rows = 3;
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            add_coin(g, o->x + o->w * ((float)c + 0.5f) / (float)cols,
+                     o->y + o->h * ((float)r + 0.5f) / (float)rows);
+        }
+    }
+    o->shattered = true;
+    o->shatter_time = 0.0f;
+    o->hidden = 0.0f;                               /* 藏著的陷阱整個炸出來 */
+    g->events |= EVENT_SHATTER;
+}
+
 typedef struct {
     float w;            /* 整串總寬 */
     float step;         /* 相鄰兩個左端的距離 */
@@ -365,7 +418,7 @@ static void add_trail_coin(GameState *g, float x)
     Box   box = { x - COIN_RADIUS - 4.0f, y - COIN_RADIUS, 2.0f * COIN_RADIUS + 8.0f, 2.0f * COIN_RADIUS };
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && overlaps(box, game_obstacle_box(o))) return;
+        if (game_obstacle_solid(o) && overlaps(box, game_obstacle_box(o))) return;
     }
     for (int i = 0; i < MAX_COINS; i++) {
         const Coin *c = &g->coins[i];
@@ -395,11 +448,6 @@ static void pave_ahead(GameState *g, float dx)
 static bool is_jumped_over(const Obstacle *o)
 {
     return o->type == OBSTACLE_SMALL || o->type == OBSTACLE_LARGE;
-}
-
-static bool magnet_on(const GameState *g)
-{
-    return g->magnet_time > 0.0f;
 }
 
 /* 道具放在空檔中間，站著跑就撿得到 */
@@ -672,12 +720,23 @@ static void update_player(GameState *g, const GameInput *in, float dt)
     p->ducking = p->on_ground && in->duck_held;
 }
 
+/* 被撞飛的障礙：拋物線往右上飛並旋轉，離開畫面就消失 */
+static void fly_knocked(Obstacle *o, float dt)
+{
+    o->x += o->vx * dt;
+    o->y += o->vy * dt + 0.5f * KNOCK_GRAVITY * dt * dt;
+    o->vy += KNOCK_GRAVITY * dt;
+    o->angle += o->spin * dt;
+    float reach = o->w > o->h ? o->w : o->h;       /* 旋轉後最多伸出這麼遠 */
+    if (o->x - reach > LOGIC_WIDTH || o->y - reach > LOGIC_HEIGHT) o->active = false;
+}
+
 static void update_world(GameState *g, float dt)
 {
     g->speed += SPEED_GAIN * dt;
     if (g->speed > SPEED_MAX) g->speed = SPEED_MAX;
 
-    float dx = g->speed * dt;
+    float dx = g->speed * dt * (game_dashing(g) ? DASH_SPEED_SCALE : 1.0f);
     g->distance += dx;
 
     int old_score = g->score;
@@ -686,8 +745,17 @@ static void update_world(GameState *g, float dt)
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
+        if (o->knocked) {
+            fly_knocked(o, dt);
+            continue;
+        }
         o->x -= dx;
         if (o->x + o->w < 0.0f) o->active = false;
+        if (o->shattered) {                         /* 粒子跟著地面捲動 */
+            o->shatter_time += dt;
+            if (o->shatter_time >= SHATTER_SECONDS) o->active = false;
+            continue;
+        }
         /* 磁鐵期間預告的金幣會被吸走，已經生成的陷阱直接刺出 */
         bool near = o->x - (PLAYER_X + PLAYER_STAND_W) <= g->speed * TRAP_REVEAL_SECONDS;
         if (o->hidden > 0.0f && (near || magnet_on(g))) {
@@ -716,6 +784,98 @@ static void update_world(GameState *g, float dt)
     if (magnet_on(g)) pave_ahead(g, dx);        /* 在生成之後，才避得開新的障礙 */
 }
 
+/* ---------- 角色技能 ---------- */
+
+/* B：已經出現在畫面上的障礙都變成金幣，畫面外的等進入畫面再變 */
+static void convert_on_screen(GameState *g)
+{
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        Obstacle *o = &g->obstacles[i];
+        if (game_obstacle_solid(o) && o->x < LOGIC_WIDTH) obstacle_to_coins(g, o);
+    }
+}
+
+/* C：飛到衝刺高度後維持水平。期間不受重力、不能操作。 */
+static void update_dash(GameState *g, float dt)
+{
+    Player *p = &g->player;
+    float target = GROUND_Y - DASH_HEIGHT;
+    float move = DASH_RISE_SPEED * dt;
+    p->on_ground = false;
+    p->ducking = false;
+    p->vy = 0.0f;
+    if (fabsf(p->y - target) <= move) p->y = target;
+    else p->y += p->y > target ? -move : move;
+}
+
+float game_dash_shield_x(float y)
+{
+    float center_x = PLAYER_X + PLAYER_STAND_W / 2.0f;
+    float half = GROUND_Y / 2.0f;
+    float t = (y - half) / half;
+    if (t <= -1.0f || t >= 1.0f) return center_x;
+    return center_x + DASH_SHIELD_REACH * sqrtf(1.0f - t * t);
+}
+
+/* C 衝刺時，碰到前方防護罩的障礙都被撞飛，所有種類都一樣。
+ * 障礙最接近圓弧中間的那一點，在圓弧前緣的左邊就算碰到；已經在玩家後方的不管。 */
+static void knock_obstacles(GameState *g)
+{
+    float middle = GROUND_Y / 2.0f;
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        Obstacle *o = &g->obstacles[i];
+        if (!game_obstacle_solid(o) || o->x + o->w <= PLAYER_X) continue;
+        float y = middle < o->y ? o->y : middle > o->y + o->h ? o->y + o->h : middle;
+        if (o->x >= game_dash_shield_x(y)) continue;
+        o->knocked = true;
+        o->hidden = 0.0f;                           /* 藏著的陷阱整個飛出來 */
+        o->vx = KNOCK_SPEED_X * (1.0f + KNOCK_RANDOM * rng_float(g));
+        o->vy = -KNOCK_SPEED_Y * (1.0f + KNOCK_RANDOM * rng_float(g));
+        o->angle = 0.0f;
+        o->spin = KNOCK_SPIN * (1.0f + KNOCK_RANDOM * rng_float(g)) * (rng_float(g) < 0.5f ? -1.0f : 1.0f);
+        g->events |= EVENT_KNOCK;
+    }
+}
+
+/* C 衝刺結束：開始落下。落地的位置到落地後 DASH_SAFE_SECONDS 內的障礙先變成金幣，
+ * 之後的生成也排在這段之後，避免一落地就撞上。落在上層路面或洞裡都交給一般的落下處理。 */
+static void end_dash(GameState *g)
+{
+    Player *p = &g->player;
+    p->on_ground = false;
+    p->vy = 0.0f;
+
+    float fall = sqrtf(2.0f * (GROUND_Y - p->y) / GRAVITY);     /* 落到地面最久要多久 */
+    float safe_x = PLAYER_X + PLAYER_STAND_W + g->speed * (fall + DASH_SAFE_SECONDS);
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        Obstacle *o = &g->obstacles[i];
+        if (game_obstacle_solid(o) && o->x < safe_x && o->x + o->w > PLAYER_X) obstacle_to_coins(g, o);
+    }
+    if (g->spawn_distance < safe_x - LOGIC_WIDTH) g->spawn_distance = safe_x - LOGIC_WIDTH;
+}
+
+/* A 沒有技能。B、C 依前進的距離累積能量，集滿就自動發動；技能期間不累積。 */
+static void update_skill(GameState *g, float moved, float dt)
+{
+    CharacterId who = g->progress.character_selected;
+    if (game_skill_seconds(who) <= 0.0f) return;
+
+    if (game_skill_active(g)) {
+        g->skill_time -= dt;
+        if (g->skill_time <= 0.0f) {
+            g->skill_time = 0.0f;
+            if (who == CHARACTER_C) end_dash(g);
+        }
+        return;
+    }
+
+    g->skill_energy += moved / (SKILL_ENERGY_METERS * PX_PER_METER);
+    if (g->skill_energy < 1.0f) return;
+    g->skill_energy = 0.0f;
+    g->skill_time = game_skill_seconds(who);
+    g->events |= EVENT_SKILL;
+}
+
 static void update_playing(GameState *g, const GameInput *in, float dt)
 {
     if (in->pause_pressed || in->back_pressed) {
@@ -723,25 +883,38 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
         return;
     }
 
-    update_player(g, in, dt);
+    /* 衝刺期間不能操作，按鍵都不理會 */
+    if (game_dashing(g)) update_dash(g, dt);
+    else update_player(g, in, dt);
+
+    float from = g->distance;
     update_world(g, dt);
-    break_wall(g, in->wall_pressed);
-    enter_road(g);
+    if (!game_dashing(g)) {
+        break_wall(g, in->wall_pressed);
+        enter_road(g);
+    }
+
     bool had_magnet = magnet_on(g);
     collect_items(g);
+    update_skill(g, g->distance - from, dt);
+    if (game_dashing(g)) {
+        update_dash(g, 0.0f);                       /* 剛發動：放開地面，這一刻就不會被撞 */
+        knock_obstacles(g);
+    }
     if (magnet_on(g) && !had_magnet) pave_screen(g);
+    if (game_skill_active(g) && g->progress.character_selected == CHARACTER_B) convert_on_screen(g);
     pull_coins(g, dt, magnet_on(g));
-    if (magnet_on(g)) {
+    if (g->magnet_time > 0.0f) {
         g->magnet_time -= dt;
         if (g->magnet_time < 0.0f) g->magnet_time = 0.0f;
     }
     collect_coins(g);
-    /* TODO(M2.5)：依距離累積 skill_energy；in->skill_pressed 發動技能；skill_time 計時 */
 
+    /* 技能期間不會撞到：B 的障礙已經變成金幣，C 衝刺中無敵 */
     if (g->invincible_time > 0.0f) {
         g->invincible_time -= dt;
         if (g->invincible_time < 0.0f) g->invincible_time = 0.0f;
-    } else if (hits_obstacle(g)) {
+    } else if (!game_skill_active(g) && hits_obstacle(g)) {
         if (g->shield_ready) {          /* 護盾擋下，接著短暫無敵，才能離開障礙 */
             g->shield_ready = false;
             g->invincible_time = SHIELD_INVINCIBLE;

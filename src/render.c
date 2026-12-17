@@ -28,17 +28,18 @@ typedef struct {
     const char *name;
     Color       color;          /* 方塊版的代表色，M4 換成角色圖片 */
     const char *skill;
+    const char *skill_name;     /* 能量條上的名稱 */
     const char *lines[3];
 } CharacterInfo;
 
 static const CharacterInfo CHARACTERS[CHARACTER_COUNT] = {
     [CHARACTER_A] = { "Character A", {  49, 130, 206, 255 },
-                      "No skill", { "The classic runner.", "", "" } },
+                      "No skill", "", { "The classic runner.", "", "" } },
     [CHARACTER_B] = { "Character B", {  56, 161, 105, 255 },
-                      "Skill: Coin Touch", { "Turns obstacles into coins", "for a while.",
+                      "Skill: Coin Touch", "COIN TOUCH", { "Turns obstacles into coins", "for a while.",
                                              "Also pulls in coins like a magnet." } },
     [CHARACTER_C] = { "Character C", { 214,  63, 140, 255 },
-                      "Skill: Dash", { "Invincible: flies forward fast through",
+                      "Skill: Dash", "DASH", { "Invincible: flies forward fast through",
                                        "every obstacle. No control while dashing.",
                                        "Also pulls in coins like a magnet." } },
 };
@@ -144,9 +145,109 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     }
 }
 
+/* 撞飛、炸開時整組障礙用的代表色 */
+static Color obstacle_color(const Obstacle *o, const Color *colors)
+{
+    if (o->type == OBSTACLE_WALL) return WALL;
+    if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) return FLYER;
+    if (o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID) return EITHER;
+    return colors[o->type];
+}
+
+/* 被 C 撞飛的障礙（方塊版，M4 換成正式的圖）：整組當成一塊，繞中心旋轉 */
+static void draw_knocked(const Obstacle *o, Color color)
+{
+    Rectangle r = { o->x + o->w / 2.0f, o->y + o->h / 2.0f, o->w, o->h };
+    DrawRectanglePro(r, (Vector2){ o->w / 2.0f, o->h / 2.0f }, o->angle, color);
+}
+
+/* 0 到 1 的固定亂數，同一個 n 每次都一樣 */
+static float hash01(unsigned n)
+{
+    n ^= n >> 16;
+    n *= 0x7feb352dU;
+    n ^= n >> 15;
+    n *= 0x846ca68bU;
+    n ^= n >> 16;
+    return (float)(n & 0xFFFFFFu) / 16777216.0f;
+}
+
+static int clamp_int(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* B 把障礙變成金幣時，障礙炸成粒子往四周散開並淡出（方塊版，M4 換成正式的特效）。
+ * 粒子的位置都由炸開後的時間算出來，邏輯不用存每一顆。 */
+static void draw_shatter(const Obstacle *o, int slot, Color color)
+{
+    int   cols = clamp_int((int)(o->w / 10.0f), 2, 6);
+    int   rows = clamp_int((int)(o->h / 12.0f), 2, 12);
+    float t = o->shatter_time;
+    float fade = 1.0f - t / SHATTER_SECONDS;
+    float cx = o->x + o->w / 2.0f, cy = o->y + o->h / 2.0f;
+
+    for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < cols; c++) {
+            unsigned n = (unsigned)((slot * 16 + r) * 16 + c) * 4u;
+            float px = o->x + o->w * ((float)c + 0.5f) / (float)cols;
+            float py = o->y + o->h * ((float)r + 0.5f) / (float)rows;
+            float dx = px - cx + (hash01(n) - 0.5f) * 24.0f;
+            float dy = py - cy + (hash01(n + 1) - 0.5f) * 24.0f;
+            float length = sqrtf(dx * dx + dy * dy) + 1.0f;
+            float speed = 220.0f + 260.0f * hash01(n + 2);
+            float x = px + dx / length * speed * t;
+            float y = py + (dy / length * speed - 160.0f) * t + 450.0f * t * t;   /* 先往上炸，再落下 */
+            float size = (4.0f + 5.0f * hash01(n + 3)) * (0.4f + 0.6f * fade);
+            DrawRectangleRec((Rectangle){ x - size / 2.0f, y - size / 2.0f, size, size }, Fade(color, fade));
+        }
+    }
+}
+
+/* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
+static void draw_skill_effect(const GameState *g, Box p, Color body)
+{
+    if (!game_skill_active(g)) return;
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+
+    if (!game_dashing(g)) {
+        float pulse = 44.0f + 4.0f * sinf(g->phase_time * 12.0f);
+        DrawCircleV(center, pulse, Fade(body, 0.18f));
+        DrawRing(center, pulse - 3.0f, pulse, 0.0f, 360.0f, 32, Fade(body, 0.6f));
+        return;
+    }
+
+    for (int i = 1; i <= 3; i++) {
+        Rectangle ghost = { p.x - 18.0f * (float)i, p.y, p.w, p.h };
+        DrawRectangleRec(ghost, Fade(body, 0.3f - 0.08f * (float)i));
+    }
+
+    /* 前方的防護罩：從畫面頂端到地面的圓弧，障礙碰到就飛走 */
+    enum { SEGMENTS = 32 };
+    Vector2 arc[SEGMENTS + 1];
+    for (int i = 0; i <= SEGMENTS; i++) {
+        float y = GROUND_Y / 2.0f * (1.0f - cosf(PI * (float)i / (float)SEGMENTS));  /* 兩端的點較密，弧線較平滑 */
+        arc[i] = (Vector2){ game_dash_shield_x(y), y };
+    }
+    Vector2 middle = { PLAYER_X + PLAYER_STAND_W / 2.0f, GROUND_Y / 2.0f };
+    float   glow = 0.16f + 0.06f * sinf(g->phase_time * 14.0f);
+    for (int i = 0; i < SEGMENTS; i++) {
+        DrawTriangle(middle, arc[i + 1], arc[i], Fade(body, glow));
+        DrawLineEx(arc[i], arc[i + 1], 4.0f, Fade(body, 0.8f));
+        Vector2 a = { arc[i].x - 10.0f, arc[i].y }, b = { arc[i + 1].x - 10.0f, arc[i + 1].y };
+        DrawLineEx(a, b, 2.0f, Fade(RAYWHITE, 0.7f));
+    }
+    /* 速度線：每條的高度固定，橫向依距離捲動 */
+    for (int i = 0; i < 8; i++) {
+        float y = 40.0f + (float)((i * 97) % 380);
+        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 120.0f);
+        DrawRectangleRec((Rectangle){ x, y, 90.0f, 2.0f }, Fade(MUTED, 0.6f));
+    }
+}
+
 static void draw_world(const GameState *g)
 {
-    const Color colors[] = {
+    const Color colors[OBSTACLE_TYPE_COUNT] = {
         [OBSTACLE_SMALL]   = PLANT,
         [OBSTACLE_LARGE]   = PLANT,
         [OBSTACLE_FLYING]  = FLYER,
@@ -179,6 +280,14 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
+        if (o->knocked) {
+            draw_knocked(o, obstacle_color(o, colors));
+            continue;
+        }
+        if (o->shattered) {
+            draw_shatter(o, i, obstacle_color(o, colors));
+            continue;
+        }
         if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
             draw_trap(o);
             continue;
@@ -208,9 +317,9 @@ static void draw_world(const GameState *g)
         draw_item_icon(item->type, item->x, item->y + bob, 1.0f);
     }
 
-    /* TODO(M2.5)：技能特效（skill_time） */
     Box p = game_player_box(g);
     Color body = CHARACTERS[g->progress.character_selected].color;
+    draw_skill_effect(g, p, body);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, body);
     DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
@@ -222,10 +331,30 @@ static void draw_world(const GameState *g)
     }
 }
 
+/* 能量條，只有選用有技能的角色（B、C）時才顯示。集氣時顯示能量，發動後顯示剩餘時間。 */
+static void draw_skill_bar(const GameState *g)
+{
+    CharacterId who = g->progress.character_selected;
+    float seconds = game_skill_seconds(who);
+    if (seconds <= 0.0f) return;
+
+    const CharacterInfo *c = &CHARACTERS[who];
+    const int w = 220, h = 12, x = (LOGIC_WIDTH - w) / 2, y = 44;
+    bool  active = game_skill_active(g);
+    float fill = active ? g->skill_time / seconds : g->skill_energy;
+    bool  blink = active && (int)(g->phase_time * 8.0f) % 2 == 0;
+
+    if (active) text_center(TextFormat("%s!", c->skill_name), 18, 20, blink ? ACCENT : INK);
+    else text_center(TextFormat("%s  %d%%", c->skill_name, (int)(g->skill_energy * 100.0f)), 20, 16, MUTED);
+    DrawRectangle(x - 2, y - 2, w + 4, h + 4, MUTED);
+    DrawRectangle(x, y, w, h, GROUND);
+    DrawRectangle(x, y, (int)((float)w * fill), h, blink ? Fade(c->color, 0.6f) : c->color);
+}
+
 static void draw_hud(const GameState *g)
 {
-    /* TODO(M2.5)：能量條（skill_energy），只有選用 B 或 C 時才顯示 */
     draw_wallet(g);
+    draw_skill_bar(g);
 
     /* 道具狀態：磁鐵剩餘時間、護盾 */
     int x = 34;
@@ -314,7 +443,10 @@ static void draw_characters(const GameState *g)
     draw_preview(c, (Rectangle){ (float)info_x, 110.0f, (float)info_w, 190.0f });
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
-    if (cursor != CHARACTER_A) DrawText("Charge by running, then press X.", info_x, 440, 18, MUTED);
+    if (cursor != CHARACTER_A) {
+        DrawText(TextFormat("Charges as you run: fires by itself every %d m.", SKILL_ENERGY_METERS),
+                 info_x, 440, 18, MUTED);
+    }
 
     const char *action;
     if (cursor == (int)g->progress.character_selected) action = "In use";
@@ -351,7 +483,8 @@ static void draw_help(void)
         "The distance is your score.",
         "",
         "Run far in a single run to",
-        "unlock new characters.",
+        "unlock new characters. Their skill",
+        "fires when the energy bar is full.",
         "",
         "Hidden spikes: coins in an arch",
         "mean jump, coins dipping down",

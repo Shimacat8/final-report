@@ -1191,6 +1191,290 @@ static void test_unlock_characters(void)
     CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);
 }
 
+/* ---------- 角色技能 ---------- */
+
+/* 選用 who 開始一局（直接解鎖） */
+static GameState skill_run(uint32_t seed, CharacterId who)
+{
+    GameState g;
+    game_init(&g, seed);
+    g.progress.characters_unlocked |= 1u << who;
+    g.progress.character_selected = who;
+    step(&g, CONFIRM);
+    return g;
+}
+
+static Obstacle ground_block(float x)
+{
+    return (Obstacle){ .active = true, .type = OBSTACLE_SMALL, .count = 1, .x = x,
+                       .y = GROUND_Y - SMALL_H, .w = SMALL_W, .h = SMALL_H, .floor_y = GROUND_Y };
+}
+
+static int active_coins(const GameState *g)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_COINS; i++) n += g->coins[i].active;
+    return n;
+}
+
+/* 能量：A 沒有；B、C 每跑 SKILL_ENERGY_METERS 公尺集滿並自動發動，技能期間不累積 */
+static void test_skill_energy(void)
+{
+    CHECK(game_skill_seconds(CHARACTER_A) == 0.0f);
+    CHECK(game_skill_seconds(CHARACTER_B) == SKILL_B_SECONDS && game_skill_seconds(CHARACTER_C) == SKILL_C_SECONDS);
+
+    GameState g = skill_run(1, CHARACTER_A);
+    clear_world(&g);
+    unsigned events = 0;
+    while (g.score < SKILL_ENERGY_METERS + 50) {
+        step(&g, NONE);
+        events |= game_take_events(&g);
+    }
+    CHECK(!(events & EVENT_SKILL) && g.skill_energy == 0.0f && !game_skill_active(&g));
+
+    for (CharacterId who = CHARACTER_B; who <= CHARACTER_C; who++) {
+        g = skill_run(1, who);
+        clear_world(&g);
+        game_take_events(&g);
+        float start = g.distance, last = 0.0f;
+        bool  rising = true;
+        while (!(game_take_events(&g) & EVENT_SKILL) && g.score < 2 * SKILL_ENERGY_METERS) {
+            if (g.skill_energy < last) rising = false;
+            last = g.skill_energy;
+            step(&g, NONE);
+        }
+        float meters = (g.distance - start) / PX_PER_METER;
+        CHECK(rising && last > 0.99f);
+        CHECK(fabsf(meters - (float)SKILL_ENERGY_METERS) < 1.0f);      /* 剛好跑滿就發動 */
+        CHECK(game_skill_active(&g) && g.skill_energy == 0.0f);
+        CHECK(g.skill_time > game_skill_seconds(who) - 2.0f * TICK);
+        CHECK(game_dashing(&g) == (who == CHARACTER_C));
+
+        int ticks = 0;
+        while (game_skill_active(&g)) {
+            CHECK(g.skill_energy == 0.0f);      /* 技能期間不累積 */
+            step(&g, NONE);
+            ticks++;
+        }
+        CHECK(fabsf((float)ticks * TICK - game_skill_seconds(who)) < 2.0f * TICK);
+        steps(&g, NONE, 60);
+        CHECK(g.phase == PHASE_PLAYING && g.skill_energy > 0.0f && !game_skill_active(&g));
+
+        /* 新的一局能量歸零 */
+        g.skill_energy = 0.5f;
+        kill_player(&g);
+        while (g.phase_time < RESTART_DELAY) step(&g, NONE);
+        step(&g, CONFIRM);
+        CHECK(g.phase == PHASE_PLAYING && g.skill_energy == 0.0f && !game_skill_active(&g));
+    }
+}
+
+/* B：畫面上的障礙（含牆、藏著的陷阱）變成金幣，畫面外的進入畫面才變；期間有磁鐵、不會撞到 */
+static void test_skill_b(void)
+{
+    GameState g = skill_run(1, CHARACTER_B);
+    clear_world(&g);
+    g.obstacles[0] = ground_block(PLAYER_X + 10.0f);                   /* 已經撞上 */
+    g.obstacles[1] = ground_block(PLAYER_X + 300.0f);
+    g.obstacles[2] = make_wall(700.0f);
+    g.obstacles[3] = (Obstacle){ .active = true, .type = OBSTACLE_TRAP_BELOW, .count = 1, .hidden = 1.0f,
+                                 .x = 820.0f, .y = GROUND_Y - TRAP_H, .w = TRAP_W, .h = TRAP_H, .floor_y = GROUND_Y };
+    g.obstacles[4] = ground_block(LOGIC_WIDTH + 200.0f);               /* 畫面外 */
+    g.skill_energy = 1.0f;
+    game_take_events(&g);
+    step(&g, NONE);
+    unsigned events = game_take_events(&g);
+    CHECK((events & EVENT_SKILL) && (events & EVENT_SHATTER));
+    CHECK(g.phase == PHASE_PLAYING && game_skill_active(&g) && !game_dashing(&g));
+    for (int i = 0; i < 4; i++) {
+        CHECK(g.obstacles[i].active && g.obstacles[i].shattered && !game_obstacle_solid(&g.obstacles[i]));
+    }
+    CHECK(g.obstacles[3].hidden == 0.0f);      /* 藏著的陷阱整個炸出來 */
+    CHECK(!game_wall_armed(&g, &g.obstacles[2]));
+    CHECK(game_obstacle_solid(&g.obstacles[4]));
+    CHECK(active_coins(&g) > 10);
+
+    /* 炸開的粒子跟著地面捲動，SHATTER_SECONDS 後消失 */
+    float shatter_x = g.obstacles[1].x;
+    int   shatter_ticks = 0;
+    while (g.obstacles[1].active && shatter_ticks < 60) {
+        step(&g, NONE);
+        shatter_ticks++;
+    }
+    CHECK(!g.obstacles[1].active && fabsf((float)shatter_ticks * TICK - SHATTER_SECONDS) < 2.0f * TICK);
+    CHECK(g.obstacles[1].x < shatter_x);
+
+    bool alive = true, waited = true;
+    int  coins = g.run_coins;
+    while (game_skill_active(&g)) {
+        /* 直到結束前一刻，每一刻都放一個在身上 */
+        if (g.skill_time > 1.5f * TICK) g.obstacles[5] = ground_block(PLAYER_X + 5.0f);
+        step(&g, NONE);
+        alive = alive && g.phase == PHASE_PLAYING;
+        if (game_obstacle_solid(&g.obstacles[4]) && g.obstacles[4].x < LOGIC_WIDTH) waited = false;
+    }
+    CHECK(alive && waited && !g.obstacles[4].active);                   /* 進入畫面就變，炸完消失 */
+    CHECK(g.run_coins - coins > 50);           /* 磁鐵效果：地面鋪滿並吸過來 */
+    CHECK(g.magnet_time == 0.0f);              /* 不是道具的磁鐵 */
+
+    g.obstacles[5] = ground_block(PLAYER_X + 5.0f);                     /* 結束後照常會撞 */
+    step(&g, NONE);
+    CHECK(g.phase == PHASE_GAME_OVER);
+}
+
+static bool any_obstacle_between(const GameState *g, float from, float to)
+{
+    for (int i = 0; i < MAX_OBSTACLES; i++) {
+        const Obstacle *o = &g->obstacles[i];
+        if (game_obstacle_solid(o) && o->x < to && o->x + o->w > from) return true;
+    }
+    return false;
+}
+
+/* C：飛到衝刺高度、加速、無敵、不能操作；結束後落地的位置與之後 DASH_SAFE_SECONDS 內沒有障礙 */
+static void test_skill_c(void)
+{
+    float dash_y = GROUND_Y - DASH_HEIGHT;
+    GameState g = skill_run(1, CHARACTER_C);
+    clear_world(&g);
+    g.skill_energy = 1.0f;
+    step(&g, DUCK);
+    CHECK(game_dashing(&g) && !g.player.on_ground && !g.player.ducking);
+
+    game_take_events(&g);
+    for (int i = 0; i < 30; i++) {
+        step(&g, (GameInput){ .jump_pressed = true, .duck_held = true, .wall_pressed = true });
+    }
+    CHECK(!(game_take_events(&g) & (EVENT_JUMP | EVENT_WALL_BREAK)));
+    CHECK(g.player.y == dash_y && !g.player.ducking);
+
+    /* 速度加倍，但 speed 照常增加 */
+    float distance = g.distance, speed = g.speed;
+    step(&g, NONE);
+    CHECK(fabsf(g.distance - distance - (speed + SPEED_GAIN * TICK) * TICK * DASH_SPEED_SCALE) < 0.01f);
+
+    /* 穿過障礙與牆，按鍵沒有作用 */
+    g.obstacles[0] = make_wall(PLAYER_X + 100.0f);
+    g.obstacles[1] = (Obstacle){ .active = true, .type = OBSTACLE_HANGING, .count = 1, .x = PLAYER_X + 200.0f,
+                                 .y = 0.0f, .w = HANGING_W, .h = GROUND_Y - FLYING_MID, .floor_y = GROUND_Y };
+    g.obstacles[2] = (Obstacle){ .active = true, .count = 1, .x = PLAYER_X, .y = dash_y - 60.0f, .w = 80.0f, .h = 80.0f };
+    game_take_events(&g);
+    steps(&g, JUMP, 40);
+    CHECK(g.phase == PHASE_PLAYING && game_dashing(&g));
+    CHECK(game_take_events(&g) & EVENT_KNOCK);
+    for (int i = 0; i < 3; i++) CHECK(!g.obstacles[i].active || g.obstacles[i].knocked);
+
+    /* 防護罩：中間最突出，上下兩端接到畫面頂端與地面 */
+    float shield_x = PLAYER_X + PLAYER_STAND_W / 2.0f;
+    CHECK(fabsf(game_dash_shield_x(GROUND_Y / 2.0f) - (shield_x + DASH_SHIELD_REACH)) < 0.01f);
+    CHECK(game_dash_shield_x(0.0f) == shield_x && game_dash_shield_x(GROUND_Y) == shield_x);
+    CHECK(game_dash_shield_x(100.0f) < game_dash_shield_x(200.0f));
+    CHECK(game_dash_shield_x(GROUND_Y - 100.0f) < game_dash_shield_x(GROUND_Y - 200.0f));
+
+    /* 碰到防護罩就飛走，還碰不到玩家；同樣的 x 在畫面頂端的還沒碰到圓弧 */
+    clear_world(&g);
+    float ahead = shield_x + DASH_SHIELD_REACH - 30.0f;
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_FLYING, .count = 1, .x = ahead,
+                                 .y = GROUND_Y / 2.0f - 16.0f, .w = FLYING_W, .h = FLYING_H, .floor_y = GROUND_Y };
+    g.obstacles[1] = g.obstacles[0];
+    g.obstacles[1].y = 0.0f;
+    step(&g, NONE);
+    CHECK(g.obstacles[0].knocked && !g.obstacles[1].knocked);
+    CHECK(ahead > PLAYER_X + PLAYER_STAND_W);
+
+    /* 碰到防護罩的障礙都被撞飛，地面上矮的也會碰到：往右上飛、旋轉，飛出畫面就消失。
+     * 被撞飛的牆不能再破。 */
+    clear_world(&g);
+    g.obstacles[0] = ground_block(PLAYER_X + 60.0f);
+    g.obstacles[1] = make_wall(PLAYER_X + 150.0f);
+    g.obstacles[2] = ground_block(PLAYER_X + 400.0f);
+    float wall_y = g.obstacles[1].y;
+    game_take_events(&g);
+    for (int i = 0; i < 60 && !g.obstacles[1].knocked; i++) step(&g, NONE);
+    CHECK(g.obstacles[0].knocked && g.obstacles[1].knocked && !g.obstacles[2].knocked);
+    CHECK(game_take_events(&g) & EVENT_KNOCK);
+    CHECK(!game_wall_armed(&g, &g.obstacles[1]));
+    float wall_x = g.obstacles[1].x;
+    steps(&g, NONE, 6);
+    CHECK(g.obstacles[1].x > wall_x && g.obstacles[1].y < wall_y && g.obstacles[1].angle != 0.0f);
+    int  flying = 0;
+    bool later = false;                                 /* 還在衝刺，後面的也會撞到 */
+    while ((g.obstacles[0].active || g.obstacles[1].active || g.obstacles[2].active) && flying++ < 180) {
+        step(&g, NONE);
+        later = later || g.obstacles[2].knocked;
+    }
+    CHECK(later);
+    CHECK(!g.obstacles[0].active && !g.obstacles[1].active && !g.obstacles[2].active);
+    CHECK(g.phase == PHASE_PLAYING);
+
+    /* 快結束時：落地範圍內的障礙變成金幣，範圍外的留著 */
+    clear_world(&g);
+    g.skill_time = 2.0f * TICK;
+    g.speed = SPEED_MAX;                        /* 最快時範圍會超出畫面 */
+    float safe = g.speed * (sqrtf(2.0f * DASH_HEIGHT / GRAVITY) + DASH_SAFE_SECONDS);
+    g.obstacles[0] = ground_block(PLAYER_X + 200.0f);
+    g.obstacles[1] = make_wall(PLAYER_X + safe - 100.0f);
+    g.obstacles[2] = ground_block(PLAYER_X + safe + 300.0f);
+    g.spawn_distance = 100.0f;                  /* 原本很快就要生成 */
+    steps(&g, NONE, 2);
+    CHECK(!game_dashing(&g) && !game_skill_active(&g));
+    CHECK(g.obstacles[0].shattered && g.obstacles[1].shattered && game_obstacle_solid(&g.obstacles[2]));
+    CHECK(LOGIC_WIDTH + g.spawn_distance >= PLAYER_X + safe);       /* 之後生成的也在範圍外 */
+    CHECK(!any_obstacle_between(&g, PLAYER_X, PLAYER_X + safe - 2.0f * g.speed * TICK));
+
+    /* 落下並且活著撐過 DASH_SAFE_SECONDS，期間可以操作 */
+    int ticks = 0;
+    while (!g.player.on_ground && ticks++ < 120) step(&g, NONE);
+    CHECK(g.player.on_ground && g.player.y == GROUND_Y);
+    g.obstacles[5] = ground_block(PLAYER_X + 5.0f);     /* 還在飛的撞飛障礙不會撞到人 */
+    g.obstacles[5].knocked = true;
+    step(&g, NONE);
+    CHECK(g.phase == PHASE_PLAYING);
+    g.obstacles[5].active = false;
+    steps(&g, NONE, (int)(DASH_SAFE_SECONDS / TICK) - 3);
+    CHECK(g.phase == PHASE_PLAYING);
+    game_take_events(&g);
+    step(&g, JUMP);
+    CHECK(game_take_events(&g) & EVENT_JUMP);
+
+    /* 結束在上層道路上方：落在路面上 */
+    float top = GROUND_Y - ROAD_HEIGHT;
+    g = skill_run(2, CHARACTER_C);
+    clear_world(&g);
+    g.skill_energy = 1.0f;
+    steps(&g, NONE, 30);
+    g.roads[0] = (Road){ true, 0.0f, top, 3000.0f };
+    g.skill_time = TICK;
+    for (int i = 0; i < 90; i++) {
+        step(&g, NONE);
+        CHECK(!inside_road(&g));
+    }
+    CHECK(g.player.on_ground && g.player.y == top && g.phase == PHASE_PLAYING);
+
+    /* 結束在洞的上方：穿過洞掉到地面，不會卡在路裡 */
+    g = skill_run(3, CHARACTER_C);
+    clear_world(&g);
+    g.skill_energy = 1.0f;
+    steps(&g, NONE, 30);
+    g.roads[0] = (Road){ true, 0.0f, top, PLAYER_X - 10.0f };
+    g.roads[1] = (Road){ true, PLAYER_X + PLAYER_STAND_W + 140.0f, top, 2000.0f };
+    g.skill_time = TICK;
+    bool clean = true;
+    for (int i = 0; i < 90; i++) {
+        step(&g, NONE);
+        clean = clean && !inside_road(&g);
+    }
+    CHECK(clean && g.phase == PHASE_PLAYING && g.player.on_ground);
+
+    /* 從上層道路底下發動：穿過路面飛上去 */
+    g = skill_run(4, CHARACTER_C);
+    clear_world(&g);
+    g.roads[0] = (Road){ true, 0.0f, top, 5000.0f };
+    g.skill_energy = 1.0f;
+    steps(&g, NONE, 30);
+    CHECK(g.player.y == dash_y && g.phase == PHASE_PLAYING);
+}
+
 /* ---------- 自動玩家：能一直活著，代表每組障礙都躲得過 ---------- */
 
 typedef enum { ROUTE_LOWER, ROUTE_UPPER, ROUTE_MIXED, ROUTE_COUNT } Route;
@@ -1283,6 +1567,38 @@ static void test_bot_survives(void)
     }
 }
 
+/* 選用 B、C：技能自動發動，結束後照常躲得過，不會因為技能而死 */
+static void test_bot_with_skills(void)
+{
+    static const char *names[CHARACTER_COUNT] = { "A", "B", "C" };
+
+    for (CharacterId who = CHARACTER_B; who <= CHARACTER_C; who++) {
+        int deaths = 0, casts = 0, shield_hits = 0, coins = 0, ticks = 0, meters = 0;
+        for (uint32_t seed = 1; seed <= 40; seed++) {
+            GameState g = skill_run(seed, who);
+            for (int i = 0; i < 60 * 180 && g.phase == PHASE_PLAYING; i++) {
+                step(&g, bot(&g, (Route)(seed % ROUTE_COUNT)));
+                ticks++;
+                unsigned events = game_take_events(&g);
+                if (events & EVENT_SKILL) casts++;
+                if (events & EVENT_SHIELD) shield_hits++;
+            }
+            if (g.phase != PHASE_PLAYING) {
+                deaths++;
+                printf("bot with %s died: seed %u at %d m, skill %.2f s, energy %.2f\n",
+                       names[who], (unsigned)seed, g.score, g.skill_time, g.skill_energy);
+            }
+            coins += g.run_coins;
+            meters += g.score;
+        }
+        CHECK(deaths == 0);
+        CHECK(shield_hits == 0);
+        CHECK(casts >= meters / SKILL_ENERGY_METERS * 3 / 4);
+        printf("bot with %s: 40 runs of 180 s, %d deaths, %d skills, %.0f m per run, %.0f coins per minute\n",
+               names[who], deaths, casts, (float)meters / 40.0f, (float)coins / ((float)ticks * TICK / 60.0f));
+    }
+}
+
 int main(void)
 {
     test_init();
@@ -1306,6 +1622,9 @@ int main(void)
     test_magnet_spawns();
     test_shield();
     test_unlock_characters();
+    test_skill_energy();
+    test_skill_b();
+    test_skill_c();
     test_duck_run_gap();
     test_road_holes();
     test_never_inside_road();
@@ -1316,6 +1635,7 @@ int main(void)
     test_same_seed_same_run();
     test_spawn_rules();
     test_bot_survives();
+    test_bot_with_skills();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;

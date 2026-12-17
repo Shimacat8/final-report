@@ -29,7 +29,6 @@ typedef struct {
     bool menu_down_pressed;
     bool confirm_pressed;
     bool wall_pressed;      /* 破牆鍵 WALL_KEY */
-    bool skill_pressed;     /* 技能鍵 SKILL_KEY */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -44,8 +43,10 @@ enum {
     EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
-    EVENT_SKILL     = 1 << 10,  /* 發動角色技能 */
-    EVENT_UNLOCK    = 1 << 11   /* 一局結束時解鎖了新角色 */
+    EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
+    EVENT_UNLOCK    = 1 << 11,  /* 一局結束時解鎖了新角色 */
+    EVENT_KNOCK     = 1 << 12,  /* C 衝刺時撞飛障礙 */
+    EVENT_SHATTER   = 1 << 13   /* 障礙變成金幣，炸成粒子 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -85,6 +86,12 @@ typedef struct {
     float        x, y, w, h;    /* 整組的左上角與大小 */
     float        hidden;        /* 陷阱用：1 完全藏著，0 完全刺出；其他障礙固定為 0 */
     float        floor_y;       /* 所在路面的 Y 座標：GROUND_Y 或上層道路 */
+    bool         knocked;       /* 被 C 的衝刺撞飛，不再碰撞，飛出畫面就消失 */
+    float        vx, vy;        /* 撞飛時的速度（畫面座標，不跟著捲動），px/s */
+    float        angle;         /* 撞飛時的旋轉角度，度 */
+    float        spin;          /* 旋轉速度，度/s */
+    bool         shattered;     /* 變成金幣，正在炸成粒子散開，不再碰撞，SHATTER_SECONDS 後消失 */
+    float        shatter_time;  /* 炸開後經過的秒數 */
 } Obstacle;
 
 /* 上層道路的一段路面。實心，從下層往上跳會頂到底部。
@@ -137,7 +144,7 @@ typedef struct {
     bool      shield_ready;     /* 身上有護盾 */
     float     invincible_time;  /* 剩餘無敵秒數 */
 
-    float     skill_energy;     /* 0 到 1，滿了才能發動技能 */
+    float     skill_energy;     /* 0 到 1，集滿就自動發動技能。角色 A 一直是 0 */
     float     skill_time;       /* 技能剩餘秒數，0 表示沒有發動 */
 
     Progress  progress;
@@ -163,10 +170,26 @@ Box game_player_box(const GameState *g);
 /* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
 Box game_obstacle_box(const Obstacle *o);
 
+/* 障礙還會不會撞到人：被撞飛或正在炸開的不會。 */
+bool game_obstacle_solid(const Obstacle *o);
+
 /* 道具的範圍 */
 Box game_item_box(const Item *item);
 
-/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
+/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。被撞飛的不算。 */
 bool game_wall_armed(const GameState *g, const Obstacle *o);
+
+/* 角色技能的持續秒數，沒有技能（A）時為 0。能量條顯示剩餘時間用。 */
+float game_skill_seconds(CharacterId id);
+
+/* 是否正在發動技能 */
+bool game_skill_active(const GameState *g);
+
+/* C 是否正在衝刺：無敵、不能操作 */
+bool game_dashing(const GameState *g);
+
+/* C 衝刺時前方的防護罩：高度 y 處圓弧前緣的 x。圓弧是半個橢圓，
+ * 上下兩端接到畫面頂端與地面（在角色中心的正上方與正下方），中間最突出 DASH_SHIELD_REACH。 */
+float game_dash_shield_x(float y);
 
 #endif
