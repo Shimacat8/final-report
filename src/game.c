@@ -626,6 +626,7 @@ static void update_menu(GameState *g, const GameInput *in)
         g->character_cursor = (int)g->progress.character_selected;
         set_phase(g, PHASE_CHARACTER);
         break;
+    case MENU_HELP:      set_phase(g, PHASE_HELP); break;
     case MENU_QUIT:      g->quit_requested = true; break;
     case MENU_COUNT:     break;
     }
@@ -675,6 +676,9 @@ void game_update(GameState *g, const GameInput *in, float dt)
     case PHASE_CHARACTER:
         if (in->back_pressed) set_phase(g, PHASE_MENU);
         else shop_update(g, in);
+        break;
+    case PHASE_HELP:
+        if (in->back_pressed || in->confirm_pressed) set_phase(g, PHASE_MENU);
         break;
     }
 }
