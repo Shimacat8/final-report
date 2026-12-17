@@ -118,9 +118,9 @@
 #define MAGNET_PULL_SPEED       900.0f  /* 金幣飛向玩家的速度，px/s */
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 
-/* 角色價格與技能（M2.5）。技能持續時間等數值製作時再加。 */
-#define PRICE_CHARACTER_B       50
-#define PRICE_CHARACTER_C       150
+/* 角色：單局跑到這個距離就解鎖（暫定）。技能（M2.5）的持續時間等數值製作時再加。 */
+#define UNLOCK_METERS_B         500
+#define UNLOCK_METERS_C         1000
 #define SKILL_KEY               'X'     /* 只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
 #define SKILL_ENERGY_METERS     300     /* 跑多遠能量集滿（暫定） */
 

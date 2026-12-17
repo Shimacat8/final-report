@@ -1,11 +1,23 @@
 #include "shop.h"
 
-int shop_price(CharacterId id)
+int shop_unlock_meters(CharacterId id)
 {
     switch (id) {
-    case CHARACTER_B: return PRICE_CHARACTER_B;
-    case CHARACTER_C: return PRICE_CHARACTER_C;
+    case CHARACTER_B: return UNLOCK_METERS_B;
+    case CHARACTER_C: return UNLOCK_METERS_C;
     default:          return 0;
+    }
+}
+
+void shop_check_unlocks(GameState *g)
+{
+    for (int id = 0; id < CHARACTER_COUNT; id++) {
+        unsigned bit = 1u << id;
+        if (g->progress.characters_unlocked & bit) continue;
+        if (g->progress.high_score < shop_unlock_meters((CharacterId)id)) continue;
+        g->progress.characters_unlocked |= bit;
+        g->new_unlocks |= bit;
+        g->events |= EVENT_UNLOCK;
     }
 }
 
@@ -18,17 +30,11 @@ void shop_update(GameState *g, const GameInput *in)
 
     if (!in->confirm_pressed) return;
 
-    /* 已擁有就改用；沒有就購買並直接改用；金幣不足則不扣款 */
+    /* 已解鎖就改用；未解鎖沒有效果 */
     CharacterId id = (CharacterId)g->character_cursor;
-    unsigned    bit = 1u << id;
-    if (!(g->progress.characters_unlocked & bit)) {
-        if (g->progress.coins < shop_price(id)) {
-            g->events |= EVENT_DENIED;
-            return;
-        }
-        g->progress.coins -= shop_price(id);
-        g->progress.characters_unlocked |= bit;
-        g->events |= EVENT_PURCHASE;
+    if (!(g->progress.characters_unlocked & (1u << id))) {
+        g->events |= EVENT_DENIED;
+        return;
     }
     g->progress.character_selected = id;
 }

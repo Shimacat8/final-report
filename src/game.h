@@ -44,7 +44,8 @@ enum {
     EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
     EVENT_WALL_BREAK = 1 << 8,  /* 破牆 */
     EVENT_ITEM      = 1 << 9,   /* 撿到地圖道具 */
-    EVENT_SKILL     = 1 << 10   /* 發動角色技能 */
+    EVENT_SKILL     = 1 << 10,  /* 發動角色技能 */
+    EVENT_UNLOCK    = 1 << 11   /* 一局結束時解鎖了新角色 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -127,6 +128,7 @@ typedef struct {
     int       score;            /* 本局距離，公尺 */
     int       run_coins;        /* 本局撿到的金幣 */
     bool      new_record;       /* 本局是否刷新最高分，結束畫面用 */
+    unsigned  new_unlocks;      /* 本局解鎖的角色，第 n 個位元代表 CharacterId n，結束畫面用 */
     float     spawn_distance;   /* 再前進多少 px 生成下一組障礙 */
 
     float     next_item_distance;   /* distance 到這個值時生成下一個道具，px */

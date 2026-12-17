@@ -49,6 +49,7 @@ static void start_run(GameState *g)
     g->score = 0;
     g->run_coins = 0;
     g->new_record = false;
+    g->new_unlocks = 0;
     g->spawn_distance = FIRST_SPAWN_DISTANCE;
     g->next_item_distance = ITEM_INTERVAL_METERS * PX_PER_METER;
     g->magnet_time = 0.0f;
@@ -60,12 +61,14 @@ static void start_run(GameState *g)
     set_phase(g, PHASE_PLAYING);
 }
 
+/* 一局結束時（撞到，或從暫停回主畫面）呼叫：更新最高分並解鎖角色 */
 static void record_score(GameState *g)
 {
     if (g->score > g->progress.high_score) {
         g->progress.high_score = g->score;
         g->new_record = true;
     }
+    shop_check_unlocks(g);
 }
 
 /* ---------- 碰撞 ---------- */

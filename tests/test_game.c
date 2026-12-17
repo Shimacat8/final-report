@@ -1113,54 +1113,82 @@ static void test_shield(void)
     CHECK(g.phase == PHASE_GAME_OVER);
 }
 
-/* 角色畫面：金幣不足不扣款；買了直接改用；已擁有的不再扣款；重玩後仍保留 */
-static void test_buy_characters(void)
+/* 跑到 meters 公尺後撞到障礙，結束這一局 */
+static void run_to(GameState *g, int meters)
+{
+    clear_world(g);
+    g->distance = (float)meters * PX_PER_METER + 1.0f;
+    step(g, NONE);
+    kill_player(g);
+    while (g->phase_time < RESTART_DELAY) step(g, NONE);
+}
+
+/* 角色：單局最高分達到門檻才解鎖，未解鎖的不能選；解鎖不會自動改用；重玩後仍保留 */
+static void test_unlock_characters(void)
 {
     GameState g;
     game_init(&g, 1);
     step(&g, DOWN);
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_CHARACTER);
-
-    step(&g, DOWN);                             /* B */
+    step(&g, DOWN);                             /* B 還沒解鎖 */
     game_take_events(&g);
     step(&g, CONFIRM);
     CHECK(game_take_events(&g) & EVENT_DENIED);
-    CHECK(g.progress.coins == 0 && !(g.progress.characters_unlocked & (1u << CHARACTER_B)));
     CHECK(g.progress.character_selected == CHARACTER_A);
+    step(&g, BACK);
 
-    g.progress.coins = PRICE_CHARACTER_B + 10;
-    step(&g, CONFIRM);
-    CHECK(game_take_events(&g) & EVENT_PURCHASE);
-    CHECK(g.progress.coins == 10);
-    CHECK(g.progress.characters_unlocked & (1u << CHARACTER_B));
-    CHECK(g.progress.character_selected == CHARACTER_B);
-    step(&g, CONFIRM);                          /* 已擁有：不再扣款 */
-    CHECK(g.progress.coins == 10 && !(game_take_events(&g) & (EVENT_PURCHASE | EVENT_DENIED)));
-
-    step(&g, DOWN);                             /* C 買不起 */
-    step(&g, CONFIRM);
-    CHECK(game_take_events(&g) & EVENT_DENIED);
-    CHECK(g.progress.coins == 10 && g.progress.character_selected == CHARACTER_B);
-
-    step(&g, DOWN);                             /* 回到 A，免費改用 */
-    step(&g, CONFIRM);
-    CHECK(g.progress.character_selected == CHARACTER_A && g.progress.coins == 10);
-    step(&g, DOWN);
-    step(&g, CONFIRM);
-    CHECK(g.progress.character_selected == CHARACTER_B && g.progress.coins == 10);
-
-    step(&g, BACK);                             /* 玩一局再回來，解鎖與選擇都還在 */
+    g.progress.coins = 1000;                    /* 金幣買不到角色 */
     step(&g, UP);
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_PLAYING);
-    kill_player(&g);
-    while (g.phase_time < RESTART_DELAY) step(&g, NONE);
-    step(&g, BACK);
-    CHECK(g.phase == PHASE_MENU);
-    CHECK(g.progress.character_selected == CHARACTER_B);
+    run_to(&g, UNLOCK_METERS_B - 1);            /* 差一公尺 */
+    CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A) && g.new_unlocks == 0);
+    CHECK(g.progress.coins >= 1000);
+
+    step(&g, CONFIRM);                          /* 再玩一局，跑到門檻 */
+    CHECK(g.phase == PHASE_PLAYING && g.new_unlocks == 0);
+    game_take_events(&g);
+    run_to(&g, UNLOCK_METERS_B);
+    CHECK(game_take_events(&g) & EVENT_UNLOCK);
+    CHECK(g.new_unlocks == (1u << CHARACTER_B));
     CHECK(g.progress.characters_unlocked & (1u << CHARACTER_B));
-    CHECK(shop_price(CHARACTER_A) == 0 && shop_price(CHARACTER_C) == PRICE_CHARACTER_C);
+    CHECK(!(g.progress.characters_unlocked & (1u << CHARACTER_C)));
+    CHECK(g.progress.character_selected == CHARACTER_A);   /* 不自動改用 */
+
+    step(&g, CONFIRM);                          /* 下一局沒有新解鎖，B 仍在 */
+    run_to(&g, 10);
+    CHECK(g.new_unlocks == 0 && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+
+    step(&g, BACK);                             /* 到角色畫面選 B */
+    CHECK(g.phase == PHASE_MENU);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.progress.character_selected == CHARACTER_B);
+    step(&g, DOWN);                             /* C 還不行 */
+    step(&g, CONFIRM);
+    CHECK(g.progress.character_selected == CHARACTER_B);
+
+    /* 一局跑到 C 的門檻，B 和 C 同時解鎖 */
+    game_init(&g, 2);
+    step(&g, CONFIRM);
+    run_to(&g, UNLOCK_METERS_C);
+    CHECK(g.new_unlocks == ((1u << CHARACTER_B) | (1u << CHARACTER_C)));
+
+    /* 從暫停回主畫面也算一局結束 */
+    game_init(&g, 3);
+    step(&g, CONFIRM);
+    clear_world(&g);
+    g.distance = (float)UNLOCK_METERS_B * PX_PER_METER + 1.0f;
+    step(&g, NONE);
+    step(&g, PAUSE);
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU && (g.progress.characters_unlocked & (1u << CHARACTER_B)));
+
+    CHECK(shop_unlock_meters(CHARACTER_A) == 0 && shop_unlock_meters(CHARACTER_C) == UNLOCK_METERS_C);
+    CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);
 }
 
 /* ---------- 自動玩家：能一直活著，代表每組障礙都躲得過 ---------- */
@@ -1277,7 +1305,7 @@ int main(void)
     test_magnet_paves_ground();
     test_magnet_spawns();
     test_shield();
-    test_buy_characters();
+    test_unlock_characters();
     test_duck_run_gap();
     test_road_holes();
     test_never_inside_road();

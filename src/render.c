@@ -2,6 +2,7 @@
 #include "render.h"
 
 #include <math.h>
+#include <stdio.h>
 
 #include "raylib.h"
 
@@ -269,7 +270,7 @@ static const char *character_status(const GameState *g, int id)
 {
     if (id == (int)g->progress.character_selected) return "In use";
     if (g->progress.characters_unlocked & (1u << id)) return "Owned";
-    return TextFormat("%d coins", shop_price((CharacterId)id));
+    return TextFormat("Reach %d m", shop_unlock_meters((CharacterId)id));
 }
 
 /* 預覽框：M4 換成角色的跑步動畫 */
@@ -306,9 +307,7 @@ static void draw_characters(const GameState *g)
         DrawRectangle(list_x + 14, y + 14, 20, 28, CHARACTERS[i].color);
         Color text = i == cursor ? RAYWHITE : INK;
         DrawText(CHARACTERS[i].name, list_x + 46, y + 17, 22, text);
-        bool  locked = !(g->progress.characters_unlocked & (1u << i));
-        bool  poor = locked && g->progress.coins < shop_price((CharacterId)i);
-        Color note = poor ? (i == cursor ? COIN : FLYER) : i == cursor ? RAYWHITE : MUTED;
+        Color note = i == cursor ? RAYWHITE : MUTED;
         text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
     }
 
@@ -320,8 +319,8 @@ static void draw_characters(const GameState *g)
     const char *action;
     if (cursor == (int)g->progress.character_selected) action = "In use";
     else if (g->progress.characters_unlocked & (1u << cursor)) action = "ENTER: use";
-    else if (g->progress.coins >= shop_price((CharacterId)cursor)) action = TextFormat("ENTER: buy for %d coins", shop_price((CharacterId)cursor));
-    else action = TextFormat("Need %d more coins", shop_price((CharacterId)cursor) - g->progress.coins);
+    else action = TextFormat("Run %d m in one go to unlock (best %d m)",
+                             shop_unlock_meters((CharacterId)cursor), g->progress.high_score);
     text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", action), 495, 18, INK);
 }
 
@@ -351,8 +350,8 @@ static void draw_help(void)
         "Run as far as you can.",
         "The distance is your score.",
         "",
-        "Collect coins to unlock",
-        "new characters.",
+        "Run far in a single run to",
+        "unlock new characters.",
         "",
         "Hidden spikes: coins in an arch",
         "mean jump, coins dipping down",
@@ -381,12 +380,31 @@ static void draw_help(void)
     text_center("ESC or ENTER: back", 495, 18, INK);
 }
 
-static void draw_overlay(const char *title, const char *detail, const char *hint)
+static void draw_overlay(const char *title, const char *detail, const char *note, const char *hint)
 {
     DrawRectangle(0, 130, LOGIC_WIDTH, 200, Fade(RAYWHITE, 0.9f));
     text_center(title, 150, 60, INK);
-    text_center(detail, 225, 24, ACCENT);
-    if (hint) text_center(hint, 285, 20, INK);
+    text_center(detail, 222, 24, ACCENT);
+    if (note) text_center(note, 256, 20, PLANT);
+    if (hint) text_center(hint, 292, 20, INK);
+}
+
+/* 結束畫面：本局解鎖的角色 */
+static const char *unlock_note(const GameState *g)
+{
+    static char text[128];
+    if (!g->new_unlocks) return NULL;
+
+    /* 不用 TextFormat：它只有幾個輪流使用的暫存區，和同一行的其他文字一起用會被覆蓋 */
+    int length = snprintf(text, sizeof text, "New character unlocked:");
+    bool first = true;
+    for (int id = 0; id < CHARACTER_COUNT; id++) {
+        if (!(g->new_unlocks & (1u << id))) continue;
+        length += snprintf(text + length, sizeof text - (size_t)length, "%s %s", first ? "" : " and", CHARACTERS[id].name);
+        first = false;
+    }
+    snprintf(text + length, sizeof text - (size_t)length, "!");
+    return text;
 }
 
 void render_draw(const GameState *g)
@@ -409,7 +427,7 @@ void render_draw(const GameState *g)
     case PHASE_PAUSED:
         draw_world(g);
         draw_hud(g);
-        draw_overlay("PAUSED", TextFormat("%d m", g->score), "P or ENTER: resume     ESC: main menu");
+        draw_overlay("PAUSED", TextFormat("%d m", g->score), NULL, "P or ENTER: resume     ESC: main menu");
         break;
     case PHASE_GAME_OVER:
         draw_world(g);
@@ -417,6 +435,7 @@ void render_draw(const GameState *g)
         draw_overlay("GAME OVER",
                      TextFormat(g->new_record ? "New best: %d m   Coins: +%d" : "%d m   Coins: +%d",
                                 g->score, g->run_coins),
+                     unlock_note(g),
                      /* 按鍵生效後才顯示，避免看到提示卻按了沒反應 */
                      g->phase_time >= RESTART_DELAY ? "SPACE or ENTER: retry     ESC: main menu" : NULL);
         break;
