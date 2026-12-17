@@ -182,4 +182,8 @@ bool game_skill_active(const GameState *g);
 /* C 是否正在衝刺：無敵、不能操作 */
 bool game_dashing(const GameState *g);
 
+/* C 衝刺時前方的防護罩：高度 y 處圓弧前緣的 x。圓弧是半個橢圓，
+ * 上下兩端接到畫面頂端與地面（在角色中心的正上方與正下方），中間最突出 DASH_SHIELD_REACH。 */
+float game_dash_shield_x(float y);
+
 #endif

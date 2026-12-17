@@ -172,6 +172,22 @@ static void draw_skill_effect(const GameState *g, Box p, Color body)
         Rectangle ghost = { p.x - 18.0f * (float)i, p.y, p.w, p.h };
         DrawRectangleRec(ghost, Fade(body, 0.3f - 0.08f * (float)i));
     }
+
+    /* 前方的防護罩：從畫面頂端到地面的圓弧，障礙碰到就飛走 */
+    enum { SEGMENTS = 32 };
+    Vector2 arc[SEGMENTS + 1];
+    for (int i = 0; i <= SEGMENTS; i++) {
+        float y = GROUND_Y / 2.0f * (1.0f - cosf(PI * (float)i / (float)SEGMENTS));  /* 兩端的點較密，弧線較平滑 */
+        arc[i] = (Vector2){ game_dash_shield_x(y), y };
+    }
+    Vector2 middle = { PLAYER_X + PLAYER_STAND_W / 2.0f, GROUND_Y / 2.0f };
+    float   glow = 0.16f + 0.06f * sinf(g->phase_time * 14.0f);
+    for (int i = 0; i < SEGMENTS; i++) {
+        DrawTriangle(middle, arc[i + 1], arc[i], Fade(body, glow));
+        DrawLineEx(arc[i], arc[i + 1], 4.0f, Fade(body, 0.8f));
+        Vector2 a = { arc[i].x - 10.0f, arc[i].y }, b = { arc[i + 1].x - 10.0f, arc[i + 1].y };
+        DrawLineEx(a, b, 2.0f, Fade(RAYWHITE, 0.7f));
+    }
     /* 速度線：每條的高度固定，橫向依距離捲動 */
     for (int i = 0; i < 8; i++) {
         float y = 40.0f + (float)((i * 97) % 380);

@@ -794,13 +794,25 @@ static void update_dash(GameState *g, float dt)
     else p->y += p->y > target ? -move : move;
 }
 
-/* C 衝刺時經過的障礙都被撞飛。C 飛在高處，所以玩家所在的整條垂直範圍（從畫面頂端到地面）
- * 都算撞到，地面上矮的障礙也會飛走。 */
+float game_dash_shield_x(float y)
+{
+    float center_x = PLAYER_X + PLAYER_STAND_W / 2.0f;
+    float half = GROUND_Y / 2.0f;
+    float t = (y - half) / half;
+    if (t <= -1.0f || t >= 1.0f) return center_x;
+    return center_x + DASH_SHIELD_REACH * sqrtf(1.0f - t * t);
+}
+
+/* C 衝刺時，碰到前方防護罩的障礙都被撞飛，所有種類都一樣。
+ * 障礙最接近圓弧中間的那一點，在圓弧前緣的左邊就算碰到；已經在玩家後方的不管。 */
 static void knock_obstacles(GameState *g)
 {
+    float middle = GROUND_Y / 2.0f;
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         Obstacle *o = &g->obstacles[i];
-        if (!o->active || o->knocked || o->x >= PLAYER_X + PLAYER_STAND_W || o->x + o->w <= PLAYER_X) continue;
+        if (!o->active || o->knocked || o->x + o->w <= PLAYER_X) continue;
+        float y = middle < o->y ? o->y : middle > o->y + o->h ? o->y + o->h : middle;
+        if (o->x >= game_dash_shield_x(y)) continue;
         o->knocked = true;
         o->hidden = 0.0f;                           /* 藏著的陷阱整個飛出來 */
         o->vx = KNOCK_SPEED_X * (1.0f + KNOCK_RANDOM * rng_float(g));

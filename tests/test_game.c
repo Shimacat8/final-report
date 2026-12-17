@@ -1349,7 +1349,25 @@ static void test_skill_c(void)
     CHECK(game_take_events(&g) & EVENT_KNOCK);
     for (int i = 0; i < 3; i++) CHECK(!g.obstacles[i].active || g.obstacles[i].knocked);
 
-    /* 經過的障礙都被撞飛，地面上矮的（身體碰不到）也算：往右上飛、旋轉，飛出畫面就消失。
+    /* 防護罩：中間最突出，上下兩端接到畫面頂端與地面 */
+    float shield_x = PLAYER_X + PLAYER_STAND_W / 2.0f;
+    CHECK(fabsf(game_dash_shield_x(GROUND_Y / 2.0f) - (shield_x + DASH_SHIELD_REACH)) < 0.01f);
+    CHECK(game_dash_shield_x(0.0f) == shield_x && game_dash_shield_x(GROUND_Y) == shield_x);
+    CHECK(game_dash_shield_x(100.0f) < game_dash_shield_x(200.0f));
+    CHECK(game_dash_shield_x(GROUND_Y - 100.0f) < game_dash_shield_x(GROUND_Y - 200.0f));
+
+    /* 碰到防護罩就飛走，還碰不到玩家；同樣的 x 在畫面頂端的還沒碰到圓弧 */
+    clear_world(&g);
+    float ahead = shield_x + DASH_SHIELD_REACH - 30.0f;
+    g.obstacles[0] = (Obstacle){ .active = true, .type = OBSTACLE_FLYING, .count = 1, .x = ahead,
+                                 .y = GROUND_Y / 2.0f - 16.0f, .w = FLYING_W, .h = FLYING_H, .floor_y = GROUND_Y };
+    g.obstacles[1] = g.obstacles[0];
+    g.obstacles[1].y = 0.0f;
+    step(&g, NONE);
+    CHECK(g.obstacles[0].knocked && !g.obstacles[1].knocked);
+    CHECK(ahead > PLAYER_X + PLAYER_STAND_W);
+
+    /* 碰到防護罩的障礙都被撞飛，地面上矮的也會碰到：往右上飛、旋轉，飛出畫面就消失。
      * 被撞飛的牆不能再破。 */
     clear_world(&g);
     g.obstacles[0] = ground_block(PLAYER_X + 60.0f);
