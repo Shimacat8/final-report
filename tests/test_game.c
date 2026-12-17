@@ -69,6 +69,7 @@ static void test_init(void)
     CHECK(g.menu_cursor == MENU_START);
     CHECK(g.progress.coins == 0 && g.progress.high_score == 0);
     CHECK(g.progress.characters_unlocked & (1u << g.progress.character_selected));
+    CHECK(g.progress.accessories_unlocked == 0 && g.progress.accessory_selected == ACCESSORY_NONE);
     CHECK(g.rng != 0);
 }
 
@@ -116,6 +117,12 @@ static void test_menu(void)
     CHECK(g.phase == PHASE_CHARACTER);
     step(&g, BACK);
     CHECK(g.phase == PHASE_MENU);
+
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_SHOP);
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU && g.menu_cursor == MENU_SHOP);
 
     step(&g, DOWN);
     step(&g, CONFIRM);
@@ -1240,6 +1247,85 @@ static void test_unlock_characters(void)
     CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);
 }
 
+/* 造型商店：金幣不足不能買也不扣款；買下直接戴上；已擁有不重複扣款；一次戴一個；再按一次取下 */
+static void test_accessory_shop(void)
+{
+    GameState g;
+    game_init(&g, 1);
+    g.menu_cursor = MENU_SHOP;
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_SHOP && g.accessory_cursor == 0);
+
+    step(&g, UP);                               /* 上下循環 */
+    CHECK(g.accessory_cursor == ACCESSORY_COUNT - 1);
+    step(&g, DOWN);
+    CHECK(g.accessory_cursor == 0);
+    step(&g, (GameInput){ .jump_pressed = true, .menu_down_pressed = true });   /* ↓ 不會被當成別的鍵 */
+    CHECK(g.accessory_cursor == 1 && g.phase == PHASE_SHOP);
+    step(&g, UP);
+
+    /* 金幣不足：不扣款、沒有買到 */
+    int red = shop_accessory_price(ACCESSORY_RED);
+    g.progress.coins = red - 1;
+    game_take_events(&g);
+    step(&g, CONFIRM);
+    CHECK(game_take_events(&g) == EVENT_DENIED);
+    CHECK(g.progress.coins == red - 1);
+    CHECK(!shop_owns_accessory(&g, ACCESSORY_RED) && g.progress.accessory_selected == ACCESSORY_NONE);
+
+    /* 剛好夠：買下並戴上 */
+    g.progress.coins = red;
+    step(&g, CONFIRM);
+    CHECK(game_take_events(&g) == EVENT_PURCHASE);
+    CHECK(g.progress.coins == 0);
+    CHECK(shop_owns_accessory(&g, ACCESSORY_RED) && g.progress.accessory_selected == ACCESSORY_RED);
+
+    /* 再按一次取下，再按一次戴回，都不扣款 */
+    step(&g, CONFIRM);
+    CHECK(g.progress.accessory_selected == ACCESSORY_NONE && shop_owns_accessory(&g, ACCESSORY_RED));
+    step(&g, CONFIRM);
+    CHECK(g.progress.accessory_selected == ACCESSORY_RED);
+    CHECK(g.progress.coins == 0 && !(game_take_events(&g) & (EVENT_PURCHASE | EVENT_DENIED)));
+
+    /* 買第二個：換成戴新的，舊的仍擁有 */
+    int yellow = shop_accessory_price(ACCESSORY_YELLOW);
+    g.progress.coins = yellow + 5;
+    step(&g, DOWN);
+    step(&g, CONFIRM);
+    CHECK(g.progress.coins == 5);
+    CHECK(g.progress.accessory_selected == ACCESSORY_YELLOW);
+    CHECK(shop_owns_accessory(&g, ACCESSORY_RED) && shop_owns_accessory(&g, ACCESSORY_YELLOW));
+    step(&g, UP);                               /* 換回已擁有的紅色，不扣款 */
+    step(&g, CONFIRM);
+    CHECK(g.progress.accessory_selected == ACCESSORY_RED && g.progress.coins == 5);
+
+    /* 價格都是正數，越後面越貴 */
+    for (int id = 0; id < ACCESSORY_COUNT; id++) {
+        CHECK(shop_accessory_price((AccessoryId)id) > 0);
+        if (id > 0) CHECK(shop_accessory_price((AccessoryId)id) > shop_accessory_price((AccessoryId)(id - 1)));
+    }
+
+    /* 離開再進來，游標停在戴著的配件；配件不影響玩法，跑一局後仍保留 */
+    step(&g, BACK);
+    CHECK(g.phase == PHASE_MENU);
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_SHOP && g.accessory_cursor == ACCESSORY_RED);
+    step(&g, BACK);
+    g.menu_cursor = MENU_START;
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_PLAYING);
+    run_to(&g, 10);
+    CHECK(g.progress.accessory_selected == ACCESSORY_RED);
+    CHECK(g.progress.accessories_unlocked == ((1u << ACCESSORY_RED) | (1u << ACCESSORY_YELLOW)));
+
+    /* 沒戴時進來，游標停在第一個 */
+    step(&g, BACK);
+    g.progress.accessory_selected = ACCESSORY_NONE;
+    g.menu_cursor = MENU_SHOP;
+    step(&g, CONFIRM);
+    CHECK(g.accessory_cursor == 0);
+}
+
 /* ---------- 角色技能 ---------- */
 
 /* 選用 who 開始一局（直接解鎖） */
@@ -1671,6 +1757,7 @@ int main(void)
     test_magnet_spawns();
     test_shield();
     test_unlock_characters();
+    test_accessory_shop();
     test_skill_energy();
     test_skill_b();
     test_skill_c();

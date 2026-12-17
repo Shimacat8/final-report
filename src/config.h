@@ -139,4 +139,10 @@
 #define KNOCK_GRAVITY           1800.0f
 #define KNOCK_SPIN              540.0f  /* 旋轉速度，度/s */
 
+/* 造型商店：頭帶的價格，金幣（暫定）。自動玩家用 A 每分鐘約 270 枚，用 B 約 380 枚 */
+#define PRICE_BAND_RED          100
+#define PRICE_BAND_YELLOW       300
+#define PRICE_BAND_PURPLE       600
+#define PRICE_BAND_BLACK        1000
+
 #endif

@@ -943,6 +943,11 @@ static void update_menu(GameState *g, const GameInput *in)
         for (int id = 0; id < CHARACTER_COUNT; id++) g->unlock_fade[id] = 0.0f;
         set_phase(g, PHASE_CHARACTER);
         break;
+    case MENU_SHOP:
+        /* 游標停在戴著的配件，沒戴就停在第一個 */
+        g->accessory_cursor = g->progress.accessory_selected == ACCESSORY_NONE ? 0 : g->progress.accessory_selected;
+        set_phase(g, PHASE_SHOP);
+        break;
     case MENU_HELP:      set_phase(g, PHASE_HELP); break;
     case MENU_QUIT:      g->quit_requested = true; break;
     case MENU_COUNT:     break;
@@ -978,6 +983,7 @@ void game_init(GameState *g, uint32_t seed)
     g->player.on_ground = true;
     g->speed = SPEED_START;
     g->progress.characters_unlocked = 1u << CHARACTER_A;
+    g->progress.accessory_selected = ACCESSORY_NONE;
     g->rng = seed != 0 ? seed : 1;  /* xorshift 的狀態不能是 0 */
 }
 
@@ -993,7 +999,11 @@ void game_update(GameState *g, const GameInput *in, float dt)
     case PHASE_CHARACTER:
         shop_tick(g, dt);
         if (in->back_pressed) set_phase(g, PHASE_MENU);
-        else shop_update(g, in);
+        else shop_character_update(g, in);
+        break;
+    case PHASE_SHOP:
+        if (in->back_pressed) set_phase(g, PHASE_MENU);
+        else shop_accessory_update(g, in);
         break;
     case PHASE_HELP:
         if (in->back_pressed || in->confirm_pressed) set_phase(g, PHASE_MENU);
