@@ -397,6 +397,65 @@ static void test_traps(void)
     CHECK(g.phase == PHASE_PLAYING && standing.phase == PHASE_GAME_OVER);
 }
 
+static const GameInput BREAK = { .wall_pressed = true };
+
+static Obstacle make_wall(float x)
+{
+    return (Obstacle){ .active = true, .type = OBSTACLE_WALL, .count = 1, .x = x, .y = 0.0f,
+                       .w = WALL_W, .h = GROUND_Y, .floor_y = GROUND_Y };
+}
+
+/* 牆壁：跳、蹲都過不去；出現在畫面上之後按鍵就能破牆，之前按沒用 */
+static void test_wall(void)
+{
+    for (float speed = SPEED_START; speed <= SPEED_MAX; speed += 60.0f) {
+        GameState g = new_run(1);
+        clear_world(&g);
+        g.speed = speed;
+        g.obstacles[0] = make_wall(LOGIC_WIDTH + 30.0f);
+        float window = 0.0f;
+        while (g.phase == PHASE_PLAYING) {
+            step(&g, NONE);
+            if (game_wall_armed(&g, &g.obstacles[0])) window += TICK;
+        }
+        float on_screen = (LOGIC_WIDTH - (PLAYER_X + PLAYER_STAND_W)) / speed;
+        CHECK(window > 0.85f && window > on_screen - 0.05f);   /* 一出現就能按 */
+    }
+
+    static const GameInput actions[] = { { .jump_pressed = true }, { .duck_held = true } };
+    for (int i = 0; i < 2; i++) {
+        GameState g = new_run(1);
+        clear_world(&g);
+        g.obstacles[0] = make_wall(PLAYER_X + 300.0f);
+        for (int n = 0; n < 120 && g.phase == PHASE_PLAYING; n++) step(&g, actions[i]);
+        CHECK(g.phase == PHASE_GAME_OVER);
+    }
+
+    GameState g = new_run(1);
+    clear_world(&g);
+    g.obstacles[0] = make_wall(LOGIC_WIDTH + 100.0f);
+    while (g.obstacles[0].x > LOGIC_WIDTH + 2.0f * g.speed * TICK) {
+        step(&g, BREAK);                        /* 還沒出現在畫面上 */
+        CHECK(g.obstacles[0].active && !game_wall_armed(&g, &g.obstacles[0]));
+    }
+    while (!game_wall_armed(&g, &g.obstacles[0])) step(&g, NONE);
+    game_take_events(&g);
+    step(&g, BREAK);                            /* 一出現就按 */
+    CHECK(!g.obstacles[0].active && (game_take_events(&g) & EVENT_WALL_BREAK));
+    steps(&g, NONE, 120);
+    CHECK(g.phase == PHASE_PLAYING);
+
+    /* 兩面牆時，按一次只打破最近的那一面 */
+    g = new_run(1);
+    clear_world(&g);
+    g.obstacles[0] = make_wall(PLAYER_X + 200.0f);
+    g.obstacles[1] = make_wall(PLAYER_X + 260.0f);
+    step(&g, BREAK);
+    CHECK(!g.obstacles[0].active && g.obstacles[1].active);
+    step(&g, BREAK);
+    CHECK(!g.obstacles[1].active);
+}
+
 /* 空隙型：一直蹲著能過但吃不到金幣；在空隙站起來能吃到，也來得及再蹲下 */
 static void test_duck_run_gap(void)
 {
@@ -623,6 +682,7 @@ static bool can_clear(const GameState *g, const Obstacle *o)
 {
     if (o->y + o->h <= o->floor_y - BAR_BOTTOM) return true;    /* 蹲下或直接走過 */
     if (o->type == OBSTACLE_SPIKE) return true;                 /* 見 test_actions */
+    if (o->type == OBSTACLE_WALL) return true;                  /* 按鍵破牆，見 test_wall */
     float above = 2.0f * sqrtf(2.0f * (JUMP_SPEED * JUMP_SPEED / (2.0f * GRAVITY)
                                        - (o->floor_y - o->y)) / GRAVITY);
     return o->w + PLAYER_STAND_W < g->speed * above;
@@ -642,7 +702,7 @@ static bool fits_roads(const GameState *g, const Obstacle *o)
                            (o->type == OBSTACLE_HANGING && o->y >= r->y + ROAD_THICKNESS);
         return inside && (upper ? o->type < OBSTACLE_SPIKE : lower_type);
     }
-    return o->floor_y == GROUND_Y && (o->type < OBSTACLE_SPIKE || is_trap(o));
+    return o->floor_y == GROUND_Y && (o->type < OBSTACLE_SPIKE || is_trap(o) || o->type == OBSTACLE_WALL);
 }
 
 /* 道路生成的那一步新增了哪幾層的金幣：1 上層，2 下層，3 兩層都有，0 沒有 */
@@ -670,7 +730,8 @@ static int new_coins(const GameState *before, const GameState *after)
 static void test_spawn_rules(void)
 {
     int spawned = 0, roads = 0, bad_width = 0, bad_coin = 0, bad_road = 0, traps = 0, bad_trap = 0, in_runs = 0, spaced = 0;
-    int max_coins = 0, max_obstacles = 0, by_type[8] = {0}, by_action[3][3] = {{0}}, by_layers[4] = {0}, by_holes[ROAD_HOLES_MAX + 1] = {0};
+    int walls = 0;
+    int max_coins = 0, max_obstacles = 0, by_type[OBSTACLE_TYPE_COUNT] = {0}, by_action[3][3] = {{0}}, by_layers[4] = {0}, by_holes[ROAD_HOLES_MAX + 1] = {0};
     float smallest_gap = 1e9f, road_seconds = 0.0f, seconds = 0.0f;
 
     for (uint32_t seed = 1; spawned < 10000; seed++) {
@@ -705,6 +766,8 @@ static void test_spawn_rules(void)
                 if (run_gap > 0.0f) {
                     in_runs++;
                     if (run_gap > 0.3f) spaced++;
+                } else if (o->type == OBSTACLE_WALL) {
+                    walls++;
                 } else if (is_trap(o)) {
                     traps++;
                     if (o->hidden != 1.0f || new_coins(&before, &g) < TRAP_COINS) bad_trap++;
@@ -741,7 +804,8 @@ static void test_spawn_rules(void)
     CHECK(roads > 0);
     CHECK(by_layers[0] == 0);                   /* 每段道路至少一層有金幣 */
     for (int i = 1; i < 4; i++) CHECK(by_layers[i] > roads / 4);    /* 三種情況約各佔三分之一 */
-    for (int i = 0; i < 8; i++) CHECK(by_type[i] > 0);
+    for (int i = 0; i < OBSTACLE_TYPE_COUNT; i++) CHECK(by_type[i] > 0);
+    printf("spawn: %d walls, one per %.0f s\n", walls, seconds / (float)walls);
     static const char *lanes[3] = { "ground", "upper", "lower" };
     for (int i = 0; i < 3; i++) {               /* 每一層三類各約三分之一 */
         int total = by_action[i][0] + by_action[i][1] + by_action[i][2];
@@ -765,6 +829,9 @@ typedef enum { ROUTE_LOWER, ROUTE_UPPER, ROUTE_MIXED, ROUTE_COUNT } Route;
 static GameInput bot(const GameState *g, Route route)
 {
     GameInput in = {0};
+    for (int i = 0; i < MAX_OBSTACLES; i++) {     /* 牆一出現就按，空中也可以 */
+        if (game_wall_armed(g, &g->obstacles[i])) in.wall_pressed = true;
+    }
     if (!g->player.on_ground) return in;
 
     /* 想走上層時，在入口附近起跳 */
@@ -793,7 +860,7 @@ static GameInput bot(const GameState *g, Route route)
     const Obstacle *next = NULL;
     for (int i = 0; i < MAX_OBSTACLES; i++) {
         const Obstacle *o = &g->obstacles[i];
-        if (o->active && o->floor_y == g->player.y && o->x + o->w > PLAYER_X &&
+        if (o->active && o->type != OBSTACLE_WALL && o->floor_y == g->player.y && o->x + o->w > PLAYER_X &&
             (!next || o->x < next->x)) next = o;
     }
     if (!next) return in;
@@ -852,6 +919,7 @@ int main(void)
     test_road_entry_timing();
     test_actions();
     test_traps();
+    test_wall();
     test_duck_run_gap();
     test_road_holes();
     test_never_inside_road();

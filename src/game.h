@@ -27,6 +27,7 @@ typedef struct {
     bool menu_up_pressed;
     bool menu_down_pressed;
     bool confirm_pressed;
+    bool wall_pressed;      /* 破牆鍵 WALL_KEY */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -38,7 +39,8 @@ enum {
     EVENT_COIN      = 1 << 4,
     EVENT_SHIELD    = 1 << 5,   /* 護盾擋下一次碰撞 */
     EVENT_PURCHASE  = 1 << 6,
-    EVENT_DENIED    = 1 << 7    /* 金幣不足 */
+    EVENT_DENIED    = 1 << 7,   /* 金幣不足 */
+    EVENT_WALL_BREAK = 1 << 8   /* 破牆 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -66,7 +68,9 @@ typedef enum {
     OBSTACLE_SPIKE,
     OBSTACLE_BAR,
     OBSTACLE_TRAP_BELOW,        /* 從地下刺出，要跳 */
-    OBSTACLE_TRAP_ABOVE         /* 從上方刺出，要蹲 */
+    OBSTACLE_TRAP_ABOVE,        /* 從上方刺出，要蹲 */
+    OBSTACLE_WALL,              /* 要按鍵破牆 */
+    OBSTACLE_TYPE_COUNT
 } ObstacleType;
 
 typedef struct {
@@ -135,5 +139,8 @@ Box game_player_box(const GameState *g);
 
 /* 障礙目前露出的範圍。陷阱刺出途中會比 Obstacle 的 w、h 小，藏著時高度為 0。 */
 Box game_obstacle_box(const Obstacle *o);
+
+/* 牆壁是否可以打破：出現在畫面上之後，到撞上之前。 */
+bool game_wall_armed(const GameState *g, const Obstacle *o);
 
 #endif
