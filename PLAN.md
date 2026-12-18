@@ -130,7 +130,8 @@ final-report/
 │   ├── make_music.c     合成背景音樂 music.ogg（不屬於遊戲本身）
 │   ├── make_coin.c      合成撿金幣的音效 coin.wav
 │   ├── make_jump.c      合成跳躍的音效 jump.wav
-│   └── make_death.c     合成遊戲結束的音效 death.wav
+│   ├── make_death.c     合成遊戲結束的音效 death.wav
+│   └── make_stone.c     合成石頭碎裂的音效 wall_break.wav、knock.wav
 └── assets/
     ├── images/
     ├── sounds/
@@ -479,9 +480,9 @@ while (!WindowShouldClose() && !game.quit_requested) {
 | `EVENT_UNLOCK` | 在角色畫面按下解鎖時播放，配合鎖打開的動畫 |
 | `EVENT_ITEM` | 撿到道具的提示音 |
 | `EVENT_SHIELD` | 破裂音 |
-| `EVENT_WALL_BREAK` | 牆壁碎裂音 |
+| `EVENT_WALL_BREAK` | 低沉的石頭碎裂聲，像一聲「啵」：悶響加上一點碎石，約 0.22 秒 |
 | `EVENT_SKILL` | 技能發動音，B 和 C 可以不同 |
-| `EVENT_KNOCK` | C 衝刺撞飛障礙的撞擊音，可能連續觸發，聲音要短 |
+| `EVENT_KNOCK` | C 衝刺撞飛障礙，和破牆一樣是低沉的「啵」，但音高稍高、只有 0.12 秒，因為可能連續觸發 |
 | `EVENT_SHATTER` | 障礙炸開變成金幣的聲音，B 發動時可能同時炸好幾個，聲音要短 |
 | `EVENT_MILESTONE` | 不播音效 |
 | `EVENT_DEATH` | 類似小恐龍遊戲結束的短促「嗶–嘟」兩聲，往下掉，背景音樂停止 |
