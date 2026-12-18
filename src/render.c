@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "raylib.h"
+#include "rlgl.h"
 
 #include "shop.h"
 
@@ -764,11 +765,16 @@ void render_draw(const GameState *g)
     EndMode2D();
     EndTextureMode();
 
-    /* 畫布貼到視窗。RenderTexture 上下顛倒，來源高度用負值翻回來 */
+    /* 畫布貼到視窗。RenderTexture 上下顛倒，來源高度用負值翻回來。
+     * 半透明的圖形會讓畫布的透明度變低，照一般方式貼到黑底上會變暗，
+     * 所以不做混色，直接把顏色整張複製過去。 */
     BeginDrawing();
     ClearBackground(BLACK);
     Rectangle source = { 0.0f, 0.0f, (float)RENDER_WIDTH, -(float)RENDER_HEIGHT };
+    rlSetBlendFactors(RL_ONE, RL_ZERO, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
     DrawTexturePro(canvas.texture, source, canvas_in_window(), (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+    EndBlendMode();
     EndDrawing();
 }
 
