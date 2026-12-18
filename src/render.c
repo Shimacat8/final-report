@@ -20,6 +20,8 @@ static const Color FLYER     = { 197,  48,  48, 255 };
 static const Color EITHER    = { 128,  90, 213, 255 };   /* 可蹲可跳 */
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
+static const Color COIN_DEEP  = { 214, 150,  28, 255 };   /* 金幣的內圈與刻痕 */
+static const Color COIN_LIGHT = { 255, 236, 150, 255 };   /* 金幣的反光 */
 static const Color WALL      = { 160,  98,  72, 255 };
 static const Color MORTAR    = { 120,  70,  52, 255 };
 static const Color SHIELD    = {  49, 151, 149, 255 };
@@ -108,15 +110,66 @@ static void text_center_in(const char *text, Rectangle box, int size, Color colo
              (int)(box.y + (box.height - (float)size) / 2.0f), size, color);
 }
 
-static void draw_coin(float x, float y)
+/* 金幣：深色外框、內圈、中間一道刻痕，左上的邊緣有反光。
+ * turn 是轉動的角度（弧度），0 是正面：轉動時正面變窄、變暗，旁邊露出硬幣的厚度。
+ * glint 是右上角閃光的強度，0 到 1。 */
+static void draw_coin(float x, float y, float turn, float glint)
 {
-    DrawCircleV((Vector2){ x, y }, COIN_RADIUS, COIN_EDGE);
-    DrawCircleV((Vector2){ x, y }, COIN_RADIUS - 3.0f, COIN);
+    float r = COIN_RADIUS;
+    float sx = fmaxf(fabsf(cosf(turn)), 0.1f);      /* 正面的寬度比例 */
+    float side = 3.0f * sinf(turn);                  /* 露出的厚度，正負代表在哪一邊 */
+    Vector2 face = { x + side / 2.0f, y };
+    Vector2 back = { x - side / 2.0f, y };
+    Color thick = ColorBrightness(COIN_EDGE, -0.3f);
+    Color body = ColorBrightness(COIN, -0.25f * (1.0f - sx));   /* 轉到側面時比較暗 */
+
+    /* 厚度：背面的橢圓加上兩面之間的長方形 */
+    DrawEllipseV(back, r * sx, r, thick);
+    DrawRectangleRec((Rectangle){ fminf(back.x, face.x), y - r, fabsf(side), 2.0f * r }, thick);
+
+    DrawEllipseV(face, r * sx, r, COIN_EDGE);
+    DrawEllipseV(face, (r - 1.6f) * sx, r - 1.6f, body);
+    DrawEllipseV(face, (r - 3.6f) * sx, r - 3.6f, COIN_DEEP);   /* 內圈 */
+    DrawEllipseV(face, (r - 4.8f) * sx, r - 4.8f, body);
+
+    /* 刻痕：深色的直條，左邊一條亮線像是壓出來的 */
+    float slit_w = 2.4f * sx, slit_h = 8.0f;
+    DrawRectangleRounded((Rectangle){ face.x - slit_w / 2.0f, y - slit_h / 2.0f, slit_w, slit_h },
+                         1.0f, 4, COIN_EDGE);
+    DrawRectangleRec((Rectangle){ face.x - slit_w / 2.0f - 0.8f * sx, y - slit_h / 2.0f + 1.0f,
+                                  0.8f * sx, slit_h - 2.0f }, COIN_LIGHT);
+
+    /* 左上邊緣的反光：沿著外圈排一串小圓點，轉到側面時淡掉 */
+    float shine_alpha = fmaxf(0.0f, sx - 0.5f) * 2.0f;
+    for (int k = 0; k <= 6 && shine_alpha > 0.0f; k++) {
+        float a = (200.0f + 10.0f * (float)k) * DEG2RAD;
+        Vector2 dot = { face.x + cosf(a) * (r - 2.6f) * sx, y + sinf(a) * (r - 2.6f) };
+        DrawCircleV(dot, 0.9f, Fade(COIN_LIGHT, shine_alpha));
+    }
+
+    if (glint > 0.0f) {
+        Vector2 c = { face.x + 0.55f * r, y - 0.6f * r };
+        float len = 5.0f * glint;
+        Color shine = Fade(WHITE, glint);
+        DrawLineEx((Vector2){ c.x, c.y - len }, (Vector2){ c.x, c.y + len }, 1.0f, shine);
+        DrawLineEx((Vector2){ c.x - len, c.y }, (Vector2){ c.x + len, c.y }, 1.0f, shine);
+        DrawCircleV(c, 1.4f * glint, shine);
+    }
+}
+
+/* 路上的金幣：一直在轉，相鄰的金幣角度錯開，一排看起來像波浪；轉到正面時閃一下 */
+static void draw_field_coin(const GameState *g, const Coin *c)
+{
+    float world_x = c->x + g->distance;
+    float turn = g->distance / 90.0f + world_x * 0.02f;
+    float front = cosf(turn);
+    float glint = front > 0.92f ? (front - 0.92f) / 0.08f : 0.0f;
+    draw_coin(c->x, c->y, turn, glint);
 }
 
 static void draw_wallet(const GameState *g)
 {
-    draw_coin(34, 34);
+    draw_coin(34, 34, 0.0f, 0.0f);
     DrawText(TextFormat("%d", g->progress.coins), 52, 24, 20, INK);
 }
 
@@ -335,7 +388,7 @@ static void draw_world(const GameState *g)
     }
 
     for (int i = 0; i < MAX_COINS; i++) {
-        if (g->coins[i].active) draw_coin(g->coins[i].x, g->coins[i].y);
+        if (g->coins[i].active) draw_field_coin(g, &g->coins[i]);
     }
 
     for (int i = 0; i < MAX_OBSTACLES; i++) {
@@ -628,7 +681,7 @@ static void draw_shop(const GameState *g)
             bool afford = g->progress.coins >= shop_accessory_price((AccessoryId)i);
             Color color = afford ? COIN : RAYWHITE;
             text_right(price, right, y + 17, 20, color);
-            draw_coin((float)(right - MeasureText(price, 20) - 14), (float)y + 27.0f);
+            draw_coin((float)(right - MeasureText(price, 20) - 14), (float)y + 27.0f, 0.0f, 0.0f);
         }
     }
 
