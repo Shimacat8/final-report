@@ -1498,6 +1498,7 @@ static void draw_help(void)
         { { wall_key, NULL }, "Break a rock wall" },
         { { "P", "ESC" },    "Pause" },
         { { "F11", NULL },     "Fullscreen on / off" },
+        { { "M", NULL },     "Mute or unmute sound" },
     };
     static const char *tips[] = {
         "The distance is your score.",
@@ -1523,7 +1524,7 @@ static void draw_help(void)
 
     DrawText("CONTROLS", left, 110, 24, ACCENT);
     for (int i = 0; i < (int)(sizeof controls / sizeof controls[0]); i++) {
-        int y = 150 + i * 56;
+        int y = 150 + i * 50;      /* 6 個按鍵，行距 50 才放得進面板 */
         int x = draw_key(controls[i].keys[0], left, y);
         if (controls[i].keys[1]) x = draw_key(controls[i].keys[1], x, y);
         DrawText(controls[i].action, left + 160, y + 5, 20, INK);
