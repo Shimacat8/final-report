@@ -14,7 +14,6 @@ static const Color INK       = {  45,  55,  72, 255 };
 static const Color MUTED     = { 113, 128, 150, 255 };
 static const Color ACCENT    = { 221, 107,  32, 255 };
 static const Color GROUND    = { 203, 213, 224, 255 };
-static const Color PLAYER    = {  49, 130, 206, 255 };
 static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
@@ -820,9 +819,9 @@ static void draw_pine(float x, float base, float h, float w, Color color)
     for (int tile = (int)floorf(((scroll) - (margin)) / (size));                        \
          (sx = (float)tile * (size) - (scroll)) < LOGIC_WIDTH + (margin); tile++)
 
-static void draw_background(const GameState *g)
+/* d 是捲動的距離：遊戲中是 distance，選單畫面是自己的時鐘 */
+static void draw_background(float d)
 {
-    float d = g->distance;
     float sx;
 
     DrawRectangleGradientV(0, 0, LOGIC_WIDTH, (int)GROUND_Y, SKY_TOP, SKY_BOTTOM);
@@ -866,9 +865,8 @@ static void draw_background(const GameState *g)
 }
 
 /* 地面：上面一層草，下面是泥土和小石頭，和障礙同速捲動 */
-static void draw_ground(const GameState *g)
+static void draw_ground(float d)
 {
-    float d = g->distance;
     float sx;
     int top = (int)GROUND_Y;
 
@@ -975,8 +973,8 @@ static void draw_player_block(const GameState *g, Box p, Color body)
 
 static void draw_world(const GameState *g)
 {
-    draw_background(g);
-    draw_ground(g);
+    draw_background(g->distance);
+    draw_ground(g->distance);
 
     for (int i = 0; i < MAX_ROADS; i++) {
         const Road *r = &g->roads[i];
@@ -1073,6 +1071,146 @@ static void draw_hud(const GameState *g)
     text_right(TextFormat("BEST %d m", g->progress.high_score), LOGIC_WIDTH - 24, 56, 20, MUTED);
 }
 
+/* ---- 選單畫面（主選單、角色、商店、說明）：森林背景慢慢捲動，上面放圓角面板 ---- */
+
+static const Color PANEL        = { 252, 251, 244, 255 };
+static const Color PANEL_EDGE   = {  62, 112,  80, 255 };   /* 面板的深綠色外框 */
+static const Color PANEL_LINE   = { 196, 214, 196, 255 };   /* 面板內側的細線 */
+static const Color ROW          = { 240, 245, 236, 255 };
+static const Color SELECT       = {  58, 138,  96, 255 };   /* 選到的項目 */
+static const Color SELECT_GLOW  = { 176, 232, 186, 255 };
+static const Color LEAF_GOLD    = { 226, 178,  64, 255 };
+
+/* 選單畫面的動畫時間。切換選單畫面時不歸零，背景才不會跳回原處 */
+static float menu_clock;
+
+/* 圓角半徑換成 raylib 的 roundness */
+static float roundness(Rectangle r, float radius)
+{
+    return fminf(2.0f * radius / fminf(r.width, r.height), 1.0f);
+}
+
+static Rectangle grow(Rectangle r, float by)
+{
+    return (Rectangle){ r.x - by, r.y - by, r.width + 2.0f * by, r.height + 2.0f * by };
+}
+
+/* 一片葉子，(x, y) 是中心，angle 是角度 */
+static void draw_leaf(float x, float y, float angle, float size, Color color)
+{
+    rlPushMatrix();
+    rlTranslatef(x, y, 0.0f);
+    rlRotatef(angle, 0.0f, 0.0f, 1.0f);
+    DrawEllipseV((Vector2){ 0.0f, 0.0f }, 6.0f * size, 2.8f * size, color);
+    DrawLineEx((Vector2){ -6.5f * size, 0.0f }, (Vector2){ 5.0f * size, 0.0f }, 0.8f, ColorBrightness(color, -0.3f));
+    rlPopMatrix();
+}
+
+/* 飄落的葉子：位置全由時間算出來，往左下飄、左右搖擺 */
+static void draw_falling_leaves(float t)
+{
+    const float span_y = LOGIC_HEIGHT + 60.0f, span_x = LOGIC_WIDTH + 60.0f;
+    for (int i = 0; i < 16; i++) {
+        unsigned n = (unsigned)i * 17u + 2001u;
+        float fall = 20.0f + 18.0f * hash01(n);
+        float y = fmodf(t * fall + span_y * hash01(n + 1), span_y) - 30.0f;
+        float x = fmodf(span_x * hash01(n + 2) - t * 24.0f, span_x);
+        if (x < 0.0f) x += span_x;
+        float phase = 6.28f * hash01(n + 3);
+        x += 14.0f * sinf(t * 1.3f + phase) - 30.0f;
+        float angle = 35.0f * sinf(t * 1.7f + phase) + 360.0f * hash01(n + 4);
+        float pick = hash01(n + 5);
+        Color c = pick < 0.25f ? LEAF_GOLD : pick < 0.65f ? LEAF : BUSH_LIGHT;
+        draw_leaf(x, y, angle, 0.8f + 0.6f * hash01(n + 6), c);
+    }
+}
+
+/* 一小撮葉子，裝飾面板的角和標題兩邊。dir 是 1 朝右、-1 朝左 */
+static void draw_sprig(float x, float y, float dir)
+{
+    draw_leaf(x + 8.0f * dir, y - 4.0f, -30.0f * dir, 1.2f, LEAF);
+    draw_leaf(x + 10.0f * dir, y + 6.0f, 25.0f * dir, 1.1f, LEAF_DARK);
+    draw_leaf(x + 2.0f * dir, y - 10.0f, -75.0f * dir, 0.9f, BUSH_LIGHT);
+}
+
+static void draw_menu_backdrop(void)
+{
+    float d = menu_clock * 50.0f;
+    draw_background(d);
+    draw_ground(d);
+    draw_falling_leaves(menu_clock);
+}
+
+/* 圓角面板：底下有影子，深綠色外框，內側一圈細線，左上和右上角有葉子 */
+static void draw_panel(Rectangle r)
+{
+    float round = roundness(r, 16.0f);
+    DrawRectangleRounded((Rectangle){ r.x + 4.0f, r.y + 6.0f, r.width, r.height }, round, 8, Fade(BLACK, 0.18f));
+    DrawRectangleRounded(r, round, 8, Fade(PANEL, 0.95f));
+    DrawRectangleRoundedLinesEx(grow(r, -6.0f), roundness(grow(r, -6.0f), 11.0f), 8, 1.5f, PANEL_LINE);
+    DrawRectangleRoundedLinesEx(r, round, 8, 3.0f, PANEL_EDGE);
+    draw_sprig(r.x + 6.0f, r.y + 4.0f, 1.0f);
+    draw_sprig(r.x + r.width - 6.0f, r.y + 4.0f, -1.0f);
+}
+
+/* 標題：白色描邊加上深綠色影子，在天空上也看得清楚 */
+static void draw_title(const char *text, int y, int size)
+{
+    int x = (LOGIC_WIDTH - MeasureText(text, size)) / 2;
+    int o = size / 20 + 1;
+    DrawText(text, x + o + 1, y + o + 2, size, Fade(PANEL_EDGE, 0.6f));
+    for (int dx = -o; dx <= o; dx += o)
+        for (int dy = -o; dy <= o; dy += o) DrawText(text, x + dx, y + dy, size, PANEL);
+    DrawText(text, x, y, size, INK);
+}
+
+/* 底部的操作提示，放在一條圓角的牌子上，才不會和泥土混在一起 */
+static void draw_footer(const char *text)
+{
+    const int size = 18;
+    float w = (float)MeasureText(text, size) + 40.0f;
+    Rectangle r = { (LOGIC_WIDTH - w) / 2.0f, 486.0f, w, 32.0f };
+    DrawRectangleRounded((Rectangle){ r.x + 2.0f, r.y + 3.0f, r.width, r.height }, 1.0f, 12, Fade(BLACK, 0.2f));
+    DrawRectangleRounded(r, 1.0f, 12, Fade(PANEL, 0.95f));
+    DrawRectangleRoundedLinesEx(r, 1.0f, 12, 2.0f, PANEL_EDGE);
+    text_center(text, 493, size, INK);
+}
+
+/* 列表的一列：選到的是綠底，外面一圈會呼吸的光；沒選到的是淡色底加細框 */
+static void draw_row(Rectangle r, bool selected)
+{
+    float round = roundness(r, 10.0f);
+    if (selected) {
+        float pulse = 0.5f + 0.5f * sinf(menu_clock * 4.0f);
+        Rectangle glow = grow(r, 3.0f + 2.0f * pulse);
+        DrawRectangleRounded(glow, roundness(glow, 13.0f), 8, Fade(SELECT_GLOW, 0.5f + 0.4f * pulse));
+        DrawRectangleRounded(r, round, 8, SELECT);
+        DrawRectangleRoundedLinesEx(r, round, 8, 2.0f, PANEL_EDGE);
+    } else {
+        DrawRectangleRounded(r, round, 8, ROW);
+        DrawRectangleRoundedLinesEx(r, round, 8, 1.5f, PANEL_LINE);
+    }
+}
+
+/* 列表的暗色遮罩，形狀和列一樣是圓角 */
+static void shade_row(Rectangle r, float alpha)
+{
+    DrawRectangleRounded(r, roundness(r, 10.0f), 8, Fade(BLACK, alpha));
+}
+
+/* 原地跑步的方塊角色，(cx, floor) 是腳底中間，scale 是放大倍數 */
+static void draw_running_block(float cx, float floor, float scale, Color color, int accessory, float t)
+{
+    float w = PLAYER_STAND_W * scale, h = PLAYER_STAND_H * scale;
+    float bob = -fabsf(sinf(t * 9.0f)) * 1.5f * scale;
+    DrawEllipseV((Vector2){ cx, floor }, w * 0.6f, 3.0f * scale, Fade(BLACK, 0.18f));
+    float x = cx - w / 2.0f, y = floor - h + bob;
+    DrawRectangleRec((Rectangle){ x, y, w, h }, color);
+    DrawRectangleRec((Rectangle){ x + w - 14.0f * scale, y + 8.0f * scale, 6.0f * scale, 6.0f * scale }, RAYWHITE);
+    if (accessory != ACCESSORY_NONE)
+        draw_headband(x, y, w, scale, ACCESSORIES[accessory].color, t);
+}
+
 static void draw_menu(const GameState *g)
 {
     static const char *labels[MENU_COUNT] = {
@@ -1083,17 +1221,38 @@ static void draw_menu(const GameState *g)
         [MENU_QUIT]      = "QUIT",
     };
 
-    draw_wallet(g);
-    text_right(TextFormat("BEST %d m", g->progress.high_score), LOGIC_WIDTH - 24, 24, 20, MUTED);
-    text_center("RUNNER", 80, 80, INK);
+    draw_menu_backdrop();
+    /* 選用的角色在左邊的草地上原地跑 */
+    draw_running_block(150.0f, GROUND_Y + 2.0f, 1.5f, CHARACTERS[g->progress.character_selected].color,
+                       g->progress.accessory_selected, menu_clock);
 
+    draw_wallet(g);
+    text_right(TextFormat("BEST %d m", g->progress.high_score), LOGIC_WIDTH - 24, 24, 20, INK);
+
+    /* 標題上下輕輕浮動，兩邊各一撮葉子 */
+    int title_y = 72 + (int)roundf(3.0f * sinf(menu_clock * 2.0f));
+    float title_w = (float)MeasureText("RUNNER", 80);
+    draw_title("RUNNER", title_y, 80);
+    draw_sprig((LOGIC_WIDTH - title_w) / 2.0f - 20.0f, (float)title_y + 40.0f, -1.0f);
+    draw_sprig((LOGIC_WIDTH + title_w) / 2.0f + 20.0f, (float)title_y + 40.0f, 1.0f);
+
+    draw_panel((Rectangle){ 300.0f, 186.0f, 360.0f, 284.0f });
     for (int i = 0; i < MENU_COUNT; i++) {
         bool selected = i == g->menu_cursor;
         int y = 210 + i * 52;
-        if (selected) DrawRectangle(LOGIC_WIDTH / 2 - 150, y - 9, 300, 46, PLAYER);
+        Rectangle row = { LOGIC_WIDTH / 2.0f - 140.0f, (float)y - 8.0f, 280.0f, 44.0f };
+        if (selected) {
+            draw_row(row, true);
+            /* 兩邊的小箭頭左右擺動 */
+            float nudge = 3.0f * sinf(menu_clock * 6.0f);
+            float mid = row.y + row.height / 2.0f;
+            float l = row.x + 16.0f + nudge, r = row.x + row.width - 16.0f - nudge;
+            DrawTriangle((Vector2){ l, mid - 7.0f }, (Vector2){ l, mid + 7.0f }, (Vector2){ l + 9.0f, mid }, RAYWHITE);
+            DrawTriangle((Vector2){ r, mid - 7.0f }, (Vector2){ r - 9.0f, mid }, (Vector2){ r, mid + 7.0f }, RAYWHITE);
+        }
         text_center(labels[i], y, 30, selected ? RAYWHITE : INK);
     }
-    text_center("UP / DOWN: select     ENTER or SPACE: confirm", 480, 20, INK);
+    draw_footer("UP / DOWN: select     ENTER or SPACE: confirm");
 }
 
 static const char *character_status(const GameState *g, int id)
@@ -1143,22 +1302,58 @@ static void draw_lock(float x, float y, float open, float alpha, bool ready, flo
     DrawRectangleRec((Rectangle){ x - 1.5f, y + 12.0f, 3.0f, 9.0f }, Fade(INK, alpha));
 }
 
-/* 預覽框：M4 換成角色的跑步動畫。lock 為 true 時（角色畫面），未解鎖的角色蓋上暗色遮罩，右上角有鎖 */
+/* 預覽框裡的小森林：天空、雲、一排樹和草地往左捲，看起來角色在往前跑。
+ * 只畫在框裡面（scissor 用畫布的像素座標） */
+static void draw_preview_scene(Rectangle f, float floor)
+{
+    float t = menu_clock;
+    BeginScissorMode((int)(f.x * RENDER_SCALE), (int)(f.y * RENDER_SCALE),
+                     (int)(f.width * RENDER_SCALE), (int)(f.height * RENDER_SCALE));
+    DrawRectangleGradientV((int)f.x, (int)f.y, (int)f.width, (int)(floor - f.y), SKY_TOP, SKY_BOTTOM);
+    for (int k = 0; k < 2; k++) {
+        float span = f.width + 140.0f;
+        float x = fmodf(span * (0.2f + 0.55f * (float)k) - t * 12.0f, span);
+        if (x < 0.0f) x += span;
+        draw_cloud(f.x + x - 70.0f, f.y + 34.0f + 26.0f * (float)k, 0.6f);
+    }
+    /* 兩排樹，後排慢、前排快 */
+    for (int row = 0; row < 2; row++) {
+        float speed = row == 0 ? 30.0f : 60.0f, size = row == 0 ? 30.0f : 44.0f;
+        float scroll = t * speed;
+        for (int k = (int)floorf((scroll - 40.0f) / size); (float)k * size - scroll < f.width + 40.0f; k++) {
+            unsigned n = (unsigned)k * 5u + (row == 0 ? 3001u : 3501u);
+            if (row == 1 && hash01(n + 3) < 0.4f) continue;
+            float x = f.x + (float)k * size - scroll + 8.0f * hash01(n);
+            float h = (row == 0 ? 60.0f : 50.0f) + 30.0f * hash01(n + 1);
+            draw_pine(x, floor + 4.0f, h, 32.0f + 10.0f * hash01(n + 2), row == 0 ? TREE_BACK : TREE_FRONT);
+        }
+    }
+    /* 地面：草皮、草尖和泥土，和角色同速往左捲 */
+    DrawRectangleGradientV((int)f.x, (int)floor, (int)f.width, (int)(f.y + f.height - floor), DIRT, DIRT_DARK);
+    DrawRectangle((int)f.x, (int)floor, (int)f.width, 8, GRASS);
+    DrawRectangle((int)f.x, (int)floor + 8, (int)f.width, 3, GRASS_DARK);
+    float scroll = t * 160.0f;
+    for (int k = (int)floorf(scroll / 10.0f) - 1; (float)k * 10.0f - scroll < f.width + 10.0f; k++) {
+        unsigned n = (unsigned)k * 3u + 1709u;
+        float x = f.x + (float)k * 10.0f - scroll, h = 3.0f + 4.0f * hash01(n);
+        DrawTriangle((Vector2){ x, floor + 2.0f }, (Vector2){ x + 3.0f, floor - h }, (Vector2){ x + 6.0f, floor + 2.0f },
+                     hash01(n + 1) < 0.5f ? GRASS : GRASS_DARK);
+        if (hash01(n + 2) < 0.25f)
+            DrawEllipseV((Vector2){ x + 4.0f, floor + 22.0f + 10.0f * hash01(n + 3) }, 4.0f, 2.8f, PEBBLE);
+    }
+    EndScissorMode();
+}
+
+/* 預覽框：角色在小森林裡原地跑。lock 為 true 時（角色畫面），未解鎖的角色蓋上暗色遮罩，右上角有鎖 */
 static void draw_preview(const GameState *g, int id, int accessory, bool lock, Rectangle frame)
 {
     const CharacterInfo *c = &CHARACTERS[id];
-    DrawRectangleRec(frame, RAYWHITE);
-    DrawRectangleLinesEx(frame, 2.0f, MUTED);
     float floor = frame.y + frame.height - 40.0f;
-    DrawRectangleRec((Rectangle){ frame.x + 2.0f, floor, frame.width - 4.0f, 38.0f }, GROUND);
-
-    /* 站立外觀放大 2 倍 */
-    float w = PLAYER_STAND_W * 2.0f, h = PLAYER_STAND_H * 2.0f;
-    float x = frame.x + (frame.width - w) / 2.0f;
-    DrawRectangleRec((Rectangle){ x, floor - h, w, h }, c->color);
-    DrawRectangleRec((Rectangle){ x + w - 28.0f, floor - h + 16.0f, 12.0f, 12.0f }, RAYWHITE);
-    if (accessory != ACCESSORY_NONE)
-        draw_headband(x, floor - h, w, 2.0f, ACCESSORIES[accessory].color, g->phase_time);
+    draw_preview_scene(frame, floor);
+    /* 角色放大 2 倍，原地跑步 */
+    draw_running_block(frame.x + frame.width / 2.0f, floor + 2.0f, 2.0f, c->color, accessory, menu_clock);
+    DrawRectangleLinesEx(grow(frame, -3.0f), 1.5f, Fade(WHITE, 0.6f));
+    DrawRectangleLinesEx(frame, 3.0f, PANEL_EDGE);
 
     float shade = lock ? lock_shade(g, id) : 0.0f;
     if (shade <= 0.0f) return;
@@ -1177,21 +1372,22 @@ static void draw_characters(const GameState *g)
     int cursor = g->character_cursor;
     const CharacterInfo *c = &CHARACTERS[cursor];
 
+    draw_menu_backdrop();
     draw_wallet(g);
-    text_center("CHARACTERS", 40, 50, INK);
+    draw_title("CHARACTERS", 34, 50);
+    draw_panel((Rectangle){ 40.0f, 98.0f, 880.0f, 378.0f });
 
     for (int i = 0; i < CHARACTER_COUNT; i++) {
         int y = 130 + i * 70;
         Rectangle row = { (float)list_x, (float)y, (float)list_w, 56.0f };
-        if (i == cursor) DrawRectangleRec(row, PLAYER);
-        else DrawRectangleLinesEx(row, 2.0f, MUTED);
-        if (i == cursor) DrawRectangle(list_x + 12, y + 12, 24, 32, RAYWHITE);  /* 和選取底色同色時才看得見 */
+        draw_row(row, i == cursor);
+        DrawRectangle(list_x + 12, y + 12, 24, 32, RAYWHITE);   /* 白邊，綠色的 B 在綠底上也看得見 */
         DrawRectangle(list_x + 14, y + 14, 20, 28, CHARACTERS[i].color);
         Color text = i == cursor ? RAYWHITE : INK;
         DrawText(CHARACTERS[i].name, list_x + 46, y + 17, 22, text);
         /* 未解鎖蓋上暗色遮罩；狀態文字畫在遮罩上面才看得清楚 */
         float shade = lock_shade(g, i);
-        if (shade > 0.0f) DrawRectangleRec(row, Fade(BLACK, 0.45f * shade));
+        if (shade > 0.0f) shade_row(row, 0.45f * shade);
         Color note = i == cursor || shade > 0.0f ? RAYWHITE : MUTED;
         if (shop_can_unlock(g, (CharacterId)i)) note = COIN;
         text_right(character_status(g, i), list_x + list_w - 14, y + 19, 18, note);
@@ -1211,7 +1407,7 @@ static void draw_characters(const GameState *g)
     else if (shop_can_unlock(g, (CharacterId)cursor)) action = "ENTER: unlock";
     else action = TextFormat("Run %d m in one go to unlock (best %d m)",
                              shop_unlock_meters((CharacterId)cursor), g->progress.high_score);
-    text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", action), 495, 18, INK);
+    draw_footer(TextFormat("UP / DOWN: browse     %s     ESC: back", action));
 }
 
 static const char *accessory_action(const GameState *g, int id)
@@ -1230,15 +1426,16 @@ static void draw_shop(const GameState *g)
     const int info_x = 430, info_w = 470;
     int cursor = g->accessory_cursor;
 
+    draw_menu_backdrop();
     draw_wallet(g);
-    text_center("SHOP", 40, 50, INK);
+    draw_title("SHOP", 34, 50);
+    draw_panel((Rectangle){ 40.0f, 98.0f, 880.0f, 378.0f });
 
     for (int i = 0; i < ACCESSORY_COUNT; i++) {
         int y = 120 + i * 66;
         bool selected = i == cursor;
         Rectangle row = { (float)list_x, (float)y, (float)list_w, 54.0f };
-        if (selected) DrawRectangleRec(row, PLAYER);
-        else DrawRectangleLinesEx(row, 2.0f, MUTED);
+        draw_row(row, selected);
         /* 色塊：白底上的一段頭帶 */
         DrawRectangle(list_x + 12, y + 13, 28, 28, RAYWHITE);
         DrawRectangle(list_x + 14, y + 22, 24, 10, ACCESSORIES[i].color);
@@ -1247,7 +1444,7 @@ static void draw_shop(const GameState *g)
         /* 還沒買的蓋上和角色畫面相同的暗色遮罩，買下時淡出；狀態文字畫在遮罩上面 */
         bool owned = shop_owns_accessory(g, (AccessoryId)i);
         float shade = owned ? g->buy_fade[i] / UNLOCK_FADE_SECONDS : 1.0f;
-        if (shade > 0.0f) DrawRectangleRec(row, Fade(BLACK, 0.45f * shade));
+        if (shade > 0.0f) shade_row(row, 0.45f * shade);
 
         int right = list_x + list_w - 14;
         Color note = selected || shade > 0.0f ? RAYWHITE : MUTED;
@@ -1272,15 +1469,19 @@ static void draw_shop(const GameState *g)
     DrawText("Just for looks: it does not change the run.", info_x, 382, 20, INK);
     DrawText("Wear one at a time. Press ENTER again to take it off.", info_x, 420, 18, MUTED);
 
-    text_center(TextFormat("UP / DOWN: browse     %s     ESC: back", accessory_action(g, cursor)), 495, 18, INK);
+    draw_footer(TextFormat("UP / DOWN: browse     %s     ESC: back", accessory_action(g, cursor)));
 }
 
 /* 按鍵外框，回傳右邊的 x，方便接著畫下一個 */
 static int draw_key(const char *name, int x, int y)
 {
     int w = MeasureText(name, 18) + 16;
-    DrawRectangle(x, y, w, 28, RAYWHITE);
-    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 28.0f }, 2.0f, INK);
+    Rectangle key = { (float)x, (float)y, (float)w, 28.0f };
+    float round = roundness(key, 6.0f);
+    /* 鍵帽：下面一條深色的厚度 */
+    DrawRectangleRounded((Rectangle){ key.x, key.y + 3.0f, key.width, key.height }, round, 6, INK);
+    DrawRectangleRounded(key, round, 6, RAYWHITE);
+    DrawRectangleRoundedLinesEx(key, round, 6, 2.0f, INK);
     DrawText(name, x + 8, y + 5, 18, INK);
     return x + w + 8;
 }
@@ -1315,7 +1516,10 @@ static void draw_help(void)
     };
     const int left = 50, right = 560;
 
-    text_center("HOW TO PLAY", 30, 50, INK);
+    draw_menu_backdrop();
+    draw_title("HOW TO PLAY", 30, 50);
+    draw_panel((Rectangle){ 30.0f, 94.0f, 900.0f, 380.0f });
+    DrawLineEx((Vector2){ right - 30.0f, 116.0f }, (Vector2){ right - 30.0f, 452.0f }, 1.5f, PANEL_LINE);
 
     DrawText("CONTROLS", left, 110, 24, ACCENT);
     for (int i = 0; i < (int)(sizeof controls / sizeof controls[0]); i++) {
@@ -1330,7 +1534,7 @@ static void draw_help(void)
         DrawText(tips[i], right, 150 + i * 24, 18, INK);
     }
 
-    text_center("ESC or ENTER: back", 495, 18, INK);
+    draw_footer("ESC or ENTER: back");
 }
 
 static void draw_overlay(const char *title, const char *detail, const char *note, const char *hint)
@@ -1364,6 +1568,9 @@ void render_draw(const GameState *g)
 {
     /* 以邏輯座標繪製，再由鏡頭放大到視窗大小 */
     Camera2D camera = { .zoom = (float)RENDER_SCALE };
+
+    bool menu = g->phase == PHASE_MENU || g->phase == PHASE_CHARACTER || g->phase == PHASE_SHOP || g->phase == PHASE_HELP;
+    if (menu) menu_clock += fminf(GetFrameTime(), 0.1f);
 
     BeginTextureMode(canvas);
     ClearBackground(SKY);
