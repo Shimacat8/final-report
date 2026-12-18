@@ -60,11 +60,11 @@ static const Color BEAK         = { 236, 150,  40, 255 };
 static const Color VINE         = {  60, 112,  56, 255 };
 static const Color VINE_DARK    = {  44,  86,  46, 255 };
 static const Color LEAF         = {  96, 160,  72, 255 };
-static const Color HIVE         = { 226, 172,  64, 255 };
-static const Color HIVE_DARK    = { 156, 104,  34, 255 };
-static const Color THORN        = { 104,  52,  48, 255 };
-static const Color THORN_LIGHT  = { 146,  78,  66, 255 };
-static const Color THORN_TIP    = { 220,  86,  70, 255 };
+static const Color LEAF_DARK    = {  72, 130,  60, 255 };
+static const Color THORN        = { 190,  44,  44, 255 };   /* 刺是鮮紅色，紅色就是危險 */
+static const Color THORN_LIGHT  = { 230,  90,  74, 255 };
+static const Color THORN_DARK   = {  84,  22,  28, 255 };   /* 輪廓，讓刺在草地和樹林前面都看得清楚 */
+static const Color THORN_TIP    = { 255, 216, 176, 255 };
 
 /* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
 typedef struct {
@@ -446,35 +446,54 @@ static void draw_crow(float x, float y, float w, float h, float t)
                  (Vector2){ cx + 6.0f, cy - 1.0f - 15.0f * flap }, CROW_LIGHT);   /* 翅膀 */
 }
 
-/* 吊掛障礙：藤蔓垂著蜂窩，要蹲。蜂窩的底部就是障礙的底部 */
-static void draw_hanging(float x, float y, float w, float h)
+/* 一團雜亂的藤蔓，從 y 垂到 y + h：幾條彎曲的藤，葉子的大小、位置、深淺都不一樣，有些超出左右邊緣。
+ * 底部是一團葉子，最低點就是 y + h，要蹲過的高度看得出來。
+ * seed 讓每團長得不同；葉子依離頂端的距離決定，捲動時不會變 */
+static void draw_vines(float x, float y, float w, float h, unsigned seed)
 {
-    const float hive_h = 24.0f;
+    const int strands = 4;
     float bottom = y + h;
-    float vine_end = bottom - hive_h + 4.0f;
+    if (h <= 4.0f) return;
 
-    for (int k = 0; k < 3; k++) {
-        float vx = x + w * (0.2f + 0.3f * (float)k);
-        if (vine_end > y) DrawRectangleRec((Rectangle){ vx - 2.0f, y, 4.0f, vine_end - y }, VINE);
-        int n = k;
-        for (float ly = vine_end - 10.0f - 6.0f * (float)k; ly > y; ly -= 18.0f, n++) {
-            float side = n % 2 ? 1.0f : -1.0f;
-            DrawEllipseV((Vector2){ vx + side * 5.0f, ly }, 5.0f, 3.0f, LEAF);
+    for (int k = 0; k < strands; k++) {
+        unsigned n = seed * 31u + (unsigned)k * 7u;
+        float base_x = x + w * (0.15f + 0.7f * (float)k / (float)(strands - 1));
+        float phase = 6.28f * hash01(n), amp = 2.0f + 3.0f * hash01(n + 1);
+        float end = bottom - 4.0f - 8.0f * hash01(n + 2);
+        Color c = k % 2 ? VINE : VINE_DARK;
+        Vector2 prev = { base_x + amp * sinf(phase), y };
+        for (float sy = y + 8.0f; prev.y < end; sy += 8.0f) {
+            float yy = fminf(sy, end);
+            Vector2 next = { base_x + amp * sinf(phase + (yy - y) * 0.06f), yy };
+            DrawLineEx(prev, next, 3.0f, c);
+            prev = next;
         }
     }
 
-    /* 蜂窩：三層橢圓，下面的蓋住上面的，接縫就是深色的輪廓 */
-    float cx = x + w / 2.0f;
-    const float rx[3] = { 11.0f, 16.0f, 13.0f }, ry[3] = { 6.0f, 7.0f, 6.0f }, cy[3] = { 18.0f, 12.0f, 6.0f };
-    for (int k = 0; k < 3; k++) {
-        Vector2 c = { cx, bottom - cy[k] };
-        DrawEllipseV(c, rx[k] + 1.5f, ry[k] + (k == 2 ? 0.0f : 1.5f), HIVE_DARK);
-        DrawEllipseV(c, rx[k], ry[k] - (k == 2 ? 1.5f : 0.0f), HIVE);
+    int row = 0;
+    for (float ly = y + 4.0f; ly < bottom - 8.0f; ly += 7.0f, row++) {
+        unsigned n = seed * 977u + (unsigned)row * 13u;
+        int count = 1 + (int)(2.99f * hash01(n));
+        for (int i = 0; i < count; i++) {
+            unsigned m = n + 1u + (unsigned)i * 3u;
+            float lx = x - 4.0f + (w + 8.0f) * hash01(m);
+            float r = 2.5f + 3.5f * hash01(m + 1);
+            float pick = hash01(m + 2);
+            Color c = pick < 0.45f ? LEAF : pick < 0.8f ? LEAF_DARK : VINE;
+            DrawEllipseV((Vector2){ lx, ly }, r * 1.3f, r, c);
+        }
     }
-    DrawEllipseV((Vector2){ cx, bottom - 9.0f }, 3.5f, 2.5f, BEE_STRIPE);   /* 出入口 */
+
+    for (int i = 0; i < 6; i++) {
+        unsigned n = seed * 53u + (unsigned)i * 5u + 9001u;
+        float r = 4.0f + 2.0f * hash01(n);
+        float lx = x + 2.0f + (w - 4.0f) * ((float)i + 0.5f) / 6.0f + (hash01(n + 1) - 0.5f) * 4.0f;
+        float ly = bottom - r - (i % 2 ? 3.0f * hash01(n + 2) : 0.0f);
+        DrawEllipseV((Vector2){ lx, ly }, r * 1.25f, r, i % 3 ? LEAF_DARK : LEAF);
+    }
 }
 
-/* 荊棘：一排尖刺，尖端可朝上或朝下 */
+/* 荊棘：一排紅色的刺，有深色輪廓，尖端可朝上或朝下 */
 static void draw_thorns(float x, float w, int count, float tip_y, float base_y)
 {
     float tooth = w / (float)count;
@@ -486,12 +505,57 @@ static void draw_thorns(float x, float w, int count, float tip_y, float base_y)
     for (int n = 0; n < count; n++) {
         float left = x + tooth * (float)n, mid = left + tooth / 2.0f;
         Vector2 tip = { mid, tip_y };
-        DrawTriangle(tip, (Vector2){ left + 1.0f, base_y }, (Vector2){ left + tooth - 1.0f, base_y }, THORN);
-        DrawTriangle(tip, (Vector2){ left + 1.0f, base_y }, (Vector2){ mid - 1.0f, base_y }, THORN_LIGHT);
-        float half = (tooth / 2.0f - 1.0f) * tip_len / len;
+        DrawTriangle((Vector2){ mid, tip_y - toward_base * 2.0f }, (Vector2){ left - 0.5f, base_y },
+                     (Vector2){ left + tooth + 0.5f, base_y }, THORN_DARK);
+        DrawTriangle(tip, (Vector2){ left + 1.5f, base_y }, (Vector2){ left + tooth - 1.5f, base_y }, THORN);
+        DrawTriangle(tip, (Vector2){ left + 1.5f, base_y }, (Vector2){ mid - 0.5f, base_y }, THORN_LIGHT);
+        float half = (tooth / 2.0f - 1.5f) * tip_len / len;
         float ty = tip_y + toward_base * tip_len;
         DrawTriangle(tip, (Vector2){ mid - half, ty }, (Vector2){ mid + half, ty }, THORN_TIP);
     }
+}
+
+/* 地上的荊棘底部的一小團葉子 */
+static void draw_thorn_base(float x, float w, float base_y)
+{
+    int count = (int)(w / 8.0f) + 1;
+    for (int i = 0; i < count; i++) {
+        float lx = x + w * ((float)i + 0.5f) / (float)count;
+        DrawEllipseV((Vector2){ lx, base_y - 2.0f }, 5.0f, 3.0f, i % 2 ? LEAF : LEAF_DARK);
+    }
+}
+
+/* 小尖刺：一團半圓形的紅色荊棘，刺往外放射，刺尖碰到 (x, y, w, h) 的邊。
+ * 範圍很小，所以用實心的一團加上深色輪廓，比細細的刺醒目 */
+static void draw_bramble(float x, float y, float w, float h)
+{
+    Vector2 c = { x + w / 2.0f, y + h };
+    float rx = w / 2.0f, ry = h;
+    for (int pass = 0; pass < 2; pass++) {        /* 先畫深色輪廓，再畫紅色本體 */
+        float grow = pass == 0 ? 1.5f : 0.0f;
+        Color body = pass == 0 ? THORN_DARK : THORN;
+        for (int k = 0; k < 5; k++) {
+            float a = (-160.0f + 35.0f * (float)k) * DEG2RAD;
+            Vector2 dir = { cosf(a), sinf(a) };
+            Vector2 side = { -dir.y, dir.x };
+            Vector2 root = { c.x + dir.x * rx * 0.45f, c.y + dir.y * ry * 0.45f };
+            Vector2 tip = { c.x + dir.x * (rx + grow), c.y + dir.y * (ry + grow) };
+            float half = 3.2f + grow;
+            DrawTriangle(tip, (Vector2){ root.x + side.x * half, root.y + side.y * half },
+                         (Vector2){ root.x - side.x * half, root.y - side.y * half }, body);
+            if (pass == 1) DrawCircleV((Vector2){ tip.x - dir.x * 1.2f, tip.y - dir.y * 1.2f }, 1.1f, THORN_TIP);
+        }
+        /* 半個橢圓，只畫地面以上 */
+        float hx = rx * 0.62f + grow, hy = ry * 0.62f + grow;
+        for (int a = 180; a < 360; a += 15) {
+            float a0 = (float)a * DEG2RAD, a1 = (float)(a + 15) * DEG2RAD;
+            DrawTriangle(c, (Vector2){ c.x + cosf(a0) * hx, c.y + sinf(a0) * hy },
+                         (Vector2){ c.x + cosf(a1) * hx, c.y + sinf(a1) * hy }, body);
+        }
+    }
+    DrawEllipseV((Vector2){ c.x - rx * 0.2f, c.y - ry * 0.35f }, 2.5f, 1.6f, THORN_LIGHT);   /* 反光 */
+    DrawEllipseV((Vector2){ x + 1.0f, y + h - 1.5f }, 4.0f, 2.0f, LEAF_DARK);
+    DrawEllipseV((Vector2){ x + w - 1.0f, y + h - 1.5f }, 4.0f, 2.0f, LEAF);
 }
 
 /* 樹枝：浮空橫桿，可蹲可跳 */
@@ -546,8 +610,8 @@ static void draw_obstacle_shape(const GameState *g, const Obstacle *o, int slot,
             else draw_bee(ux, y, unit, o->h, g->distance / 10.0f + (float)n);
         }
         break;
-    case OBSTACLE_HANGING: draw_hanging(x, y, o->w, o->h); break;
-    case OBSTACLE_SPIKE:   draw_thorns(x, o->w, 2, y, y + o->h); break;
+    case OBSTACLE_HANGING: draw_vines(x, y, o->w, o->h, (unsigned)slot); break;
+    case OBSTACLE_SPIKE:   draw_bramble(x, y, o->w, o->h); break;
     case OBSTACLE_BAR:     draw_branch(x, y, o->w, o->h); break;
     case OBSTACLE_WALL:    draw_rock_wall(x, y, o->w, o->h, slot); break;
     case OBSTACLE_TRAP_BELOW:
@@ -557,15 +621,11 @@ static void draw_obstacle_shape(const GameState *g, const Obstacle *o, int slot,
         float bx = b.x - o->x + x, by = b.y - o->y + y;
         if (o->type == OBSTACLE_TRAP_BELOW) {
             draw_thorns(bx, b.w, 3, by, by + b.h);
+            draw_thorn_base(bx, b.w, by + b.h);
         } else {
             const float teeth = 40.0f;
             float base = by + b.h - teeth;
-            if (base > by) {                   /* 上方垂下的一大團藤蔓 */
-                DrawRectangleRec((Rectangle){ bx, by, b.w, base - by }, VINE_DARK);
-                int n = 0;
-                for (float ly = base - 6.0f; ly > by; ly -= 14.0f, n++)
-                    DrawEllipseV((Vector2){ bx + b.w * (n % 2 ? 0.7f : 0.3f), ly }, 7.0f, 4.0f, LEAF);
-            }
+            draw_vines(bx, by, b.w, base - by + 4.0f, (unsigned)slot + 77u);   /* 上方垂下的藤蔓，刺長在底下 */
             draw_thorns(bx, b.w, 3, by + b.h, base);
         }
         break;
