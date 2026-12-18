@@ -64,6 +64,7 @@ int main(void)
     while (!WindowShouldClose() && !game.quit_requested) {
         read_input(&input);
         if (IsKeyPressed(KEY_M)) audio_toggle_mute();
+        if (IsKeyPressed(FULLSCREEN_KEY)) render_toggle_fullscreen();
 
         accumulator += fminf(GetFrameTime(), MAX_FRAME_TIME);
         while (accumulator >= TICK) {
