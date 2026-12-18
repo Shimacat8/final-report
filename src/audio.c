@@ -19,7 +19,6 @@ static Sound s_wall_break;
 static Sound s_skill;
 static Sound s_knock;
 static Sound s_shatter;
-static Sound s_milestone;
 static Sound s_death;
 static Music music;
 static bool music_loaded;
@@ -57,7 +56,6 @@ void audio_init(void)
     s_skill       = load_sound(SOUND_PATH("skill.wav"));
     s_knock       = load_sound(SOUND_PATH("knock.wav"));
     s_shatter     = load_sound(SOUND_PATH("shatter.wav"));
-    s_milestone   = load_sound(SOUND_PATH("milestone.wav"));
     s_death       = load_sound(SOUND_PATH("death.wav"));
 
     music = LoadMusicStream(SOUND_PATH("music.ogg"));
@@ -88,7 +86,7 @@ void audio_update(unsigned events, GamePhase phase)
     if (events & EVENT_SKILL) PlaySound(s_skill);
     if (events & EVENT_KNOCK) PlaySound(s_knock);
     if (events & EVENT_SHATTER) PlaySound(s_shatter);
-    if (events & EVENT_MILESTONE) PlaySound(s_milestone);
+    /* 每 100 公尺的 EVENT_MILESTONE 不播音效，只有分數閃爍 */
     if (events & EVENT_DEATH) {
         PlaySound(s_death);
         if (music_playing) {
@@ -137,7 +135,6 @@ void audio_shutdown(void)
     UnloadSound(s_skill);
     UnloadSound(s_knock);
     UnloadSound(s_shatter);
-    UnloadSound(s_milestone);
     UnloadSound(s_death);
 
     CloseAudioDevice();
