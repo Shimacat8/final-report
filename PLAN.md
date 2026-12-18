@@ -126,6 +126,12 @@ final-report/
 │   └── render.h / render.c
 ├── tests/
 │   └── test_game.c      邏輯測試,不需要 raylib
+├── tools/
+│   ├── make_music.c     合成背景音樂 music.ogg（不屬於遊戲本身）
+│   ├── make_coin.c      合成撿金幣的音效 coin.wav
+│   ├── make_jump.c      合成跳躍的音效 jump.wav
+│   ├── make_death.c     合成遊戲結束的音效 death.wav
+│   └── make_stone.c     合成石頭碎裂的音效 wall_break.wav、knock.wav
 └── assets/
     ├── images/
     ├── sounds/
@@ -273,7 +279,7 @@ while (!WindowShouldClose() && !game.quit_requested) {
 | 重力 / 起跳速度 | 2800 / 900 px/s | 跳躍高度約 145 px，滯空約 0.64 秒 |
 | 前進速度 | 360 起，每秒 +6，上限 900 px/s | 約 90 秒達到上限 |
 | 分數 | 距離，40 px = 1 公尺 | 開局約每秒 9 公尺。金幣不計入分數 |
-| 里程碑 | 每 100 公尺 | 播音效，分數閃爍 |
+| 里程碑 | 每 100 公尺 | 分數閃爍，不播音效（太頻繁會吵） |
 | 小型地面障礙 | 24×48，1 到 3 個一組 | |
 | 大型地面障礙 | 36×70，1 到 2 個一組 | 速度超過 500 後可出現 3 個一組 |
 | 飛行障礙 | 46×32，100 公尺後出現 | 低：要跳；中：可蹲可跳 |
@@ -474,15 +480,15 @@ while (!WindowShouldClose() && !game.quit_requested) {
 | `EVENT_UNLOCK` | 在角色畫面按下解鎖時播放，配合鎖打開的動畫 |
 | `EVENT_ITEM` | 撿到道具的提示音 |
 | `EVENT_SHIELD` | 破裂音 |
-| `EVENT_WALL_BREAK` | 牆壁碎裂音 |
+| `EVENT_WALL_BREAK` | 低沉的石頭碎裂聲，像一聲「啵」：悶響加上一點碎石，約 0.22 秒 |
 | `EVENT_SKILL` | 技能發動音，B 和 C 可以不同 |
-| `EVENT_KNOCK` | C 衝刺撞飛障礙的撞擊音，可能連續觸發，聲音要短 |
+| `EVENT_KNOCK` | C 衝刺撞飛障礙，和破牆一樣是低沉的「啵」，但音高稍高、只有 0.12 秒，因為可能連續觸發 |
 | `EVENT_SHATTER` | 障礙炸開變成金幣的聲音，B 發動時可能同時炸好幾個，聲音要短 |
-| `EVENT_MILESTONE` | 兩聲提示音 |
-| `EVENT_DEATH` | 低沉撞擊音，背景音樂停止 |
+| `EVENT_MILESTONE` | 不播音效 |
+| `EVENT_DEATH` | 類似小恐龍遊戲結束的短促「嗶–嘟」兩聲，往下掉，背景音樂停止 |
 | 遊戲中 | 背景音樂循環，暫停時一起暫停 |
 
-短音效用 WAV（可用 sfxr 類工具產生），背景音樂用 OGG。
+短音效用 WAV（可用 sfxr 類工具產生），背景音樂用 OGG：`tools/make_music.c` 合成的 140 BPM 輕快電子樂，約 55 秒，頭尾無縫循環，音量比音效小，不會蓋過音效。
 
 **美術主題：森林冒險**
 
