@@ -78,6 +78,13 @@ typedef struct {
     float vy;           /* 向下為正 */
     bool  on_ground;    /* 站在地面或上層道路 */
     bool  ducking;
+
+    /* 起跳、落地動畫用，邏輯本身不會讀。開局時兩個時間都是 PLAYER_ANIM_IDLE，不會播動畫 */
+    float jump_time;    /* 上次起跳後經過的秒數，最多 PLAYER_ANIM_IDLE */
+    float jump_y;       /* 起跳時腳底的 Y 座標 */
+    float land_time;    /* 上次落地後經過的秒數，最多 PLAYER_ANIM_IDLE */
+    float land_y;       /* 落地時腳底的 Y 座標 */
+    float land_speed;   /* 落地前一刻的下落速度，px/s，越快壓得越扁 */
 } Player;
 
 typedef enum {

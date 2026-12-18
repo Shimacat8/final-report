@@ -195,6 +195,45 @@ static void test_jump(void)
     CHECK(fabsf((float)ticks * TICK - 0.643f) < 0.03f);
 }
 
+/* 起跳、落地動畫用的計時 */
+static void test_jump_animation_timers(void)
+{
+    GameState g;
+    game_init(&g, 1);
+    CHECK(g.player.jump_time == PLAYER_ANIM_IDLE);  /* 開局不播動畫 */
+    CHECK(g.player.land_time == PLAYER_ANIM_IDLE);
+
+    g = new_run(1);
+    clear_world(&g);
+    CHECK(g.player.jump_time == PLAYER_ANIM_IDLE);
+    CHECK(g.player.land_time == PLAYER_ANIM_IDLE);
+    steps(&g, NONE, 3);
+    CHECK(g.player.jump_time == PLAYER_ANIM_IDLE);  /* 最多累積到 PLAYER_ANIM_IDLE */
+
+    step(&g, JUMP);
+    CHECK(g.player.jump_time == 0.0f);
+    CHECK(g.player.jump_y == GROUND_Y);
+    step(&g, NONE);
+    CHECK(fabsf(g.player.jump_time - TICK) < 1e-6f);
+
+    while (!g.player.on_ground) step(&g, NONE);
+    CHECK(g.player.land_time == 0.0f);
+    CHECK(g.player.land_y == GROUND_Y);
+    CHECK(fabsf(g.player.land_speed - JUMP_SPEED) < 60.0f);  /* 落回原高度，速度和起跳時差不多 */
+    float normal = g.player.land_speed;
+
+    step(&g, JUMP);                             /* 按住蹲往下衝，落地更快 */
+    steps(&g, NONE, 10);
+    while (!g.player.on_ground) step(&g, DUCK);
+    CHECK(g.player.land_speed > normal);
+
+    steps(&g, NONE, 2);                         /* 暫停時不計時 */
+    float t = g.player.land_time;
+    step(&g, PAUSE);
+    steps(&g, NONE, 30);
+    CHECK(g.player.land_time == t);
+}
+
 static void test_fast_fall(void)
 {
     GameState g = new_run(1);
@@ -1748,6 +1787,7 @@ int main(void)
     test_character_screen();
     test_start_key_does_not_jump();
     test_jump();
+    test_jump_animation_timers();
     test_fast_fall();
     test_collision_edges();
     test_flyer_heights();
