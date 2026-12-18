@@ -26,6 +26,24 @@ static const Color WALL      = { 160,  98,  72, 255 };
 static const Color MORTAR    = { 120,  70,  52, 255 };
 static const Color SHIELD    = {  49, 151, 149, 255 };
 
+/* 森林：天空、遠山、樹林、草叢、地面。越遠越淡、越偏藍。
+ * 背景整體比遊戲中的障礙、角色淡，前景才看得清楚 */
+static const Color SKY_TOP      = { 150, 205, 235, 255 };
+static const Color SKY_BOTTOM   = { 224, 243, 236, 255 };
+static const Color MOUNTAIN     = { 178, 210, 216, 255 };
+static const Color HILL         = { 140, 186, 170, 255 };
+static const Color TREE_BACK    = { 142, 192, 166, 255 };
+static const Color TREE_FRONT   = { 118, 176, 142, 255 };
+static const Color TRUNK        = { 120, 104,  92, 255 };
+static const Color BUSH         = { 100, 160, 112, 255 };
+static const Color BUSH_LIGHT   = { 126, 182, 128, 255 };
+static const Color CLOUD        = { 250, 252, 255, 255 };
+static const Color GRASS        = { 120, 186,  78, 255 };
+static const Color GRASS_DARK   = {  82, 148,  60, 255 };
+static const Color DIRT         = { 150, 108,  70, 255 };
+static const Color DIRT_DARK    = { 112,  78,  50, 255 };
+static const Color PEBBLE       = { 182, 144, 104, 255 };
+
 /* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
 typedef struct {
     const char *name;
@@ -71,6 +89,9 @@ bool render_init(void)
     if (!IsWindowReady()) return false;
     SetWindowMinSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT);
     SetTargetFPS(60);
+
+    /* 背景的山稜線用三角形拼成，頂點順序不固定，不剔除背面 */
+    rlDisableBackfaceCulling();
 
     canvas = LoadRenderTexture(RENDER_WIDTH, RENDER_HEIGHT);
     if (!IsRenderTextureValid(canvas)) return false;
@@ -359,6 +380,145 @@ static void draw_skill_effect(const GameState *g, Box p, Color body)
     }
 }
 
+/* ---- 森林背景：三層以不同速度捲動，越遠越慢。全部由 distance 算出來，暫停時一起停下 ---- */
+
+/* 三角波，0 到 1 到 0，週期 1 */
+static float tri_wave(float x)
+{
+    float f = x - floorf(x);
+    return 1.0f - fabsf(2.0f * f - 1.0f);
+}
+
+/* 填滿一條稜線到 bottom 之下。ridge 傳回世界座標 wx 的稜線高度（Y） */
+static void draw_ridge(float scroll, float bottom, float (*ridge)(float), Color color)
+{
+    const float step = 6.0f;
+    float start = -fmodf(scroll, step);        /* 取樣點固定在世界座標上，捲動時稜線不會抖 */
+    for (float x = start; x < LOGIC_WIDTH; x += step) {
+        float y0 = ridge(x + scroll), y1 = ridge(x + step + scroll);
+        DrawTriangle((Vector2){ x, y0 }, (Vector2){ x, bottom }, (Vector2){ x + step, bottom }, color);
+        DrawTriangle((Vector2){ x, y0 }, (Vector2){ x + step, bottom }, (Vector2){ x + step, y1 }, color);
+    }
+}
+
+static float mountain_ridge(float wx)    /* 尖的山峰 */
+{
+    return 300.0f - 95.0f * tri_wave(wx / 330.0f) - 45.0f * tri_wave(wx / 137.0f + 0.3f)
+           - 4.0f * sinf(wx * 0.05f);
+}
+
+static float hill_ridge(float wx)        /* 圓的山丘 */
+{
+    return 330.0f - 30.0f * sinf(wx * 0.006f) - 18.0f * sinf(wx * 0.017f + 1.0f)
+           - 6.0f * sinf(wx * 0.045f + 2.0f);
+}
+
+static void draw_cloud(float x, float y, float s)
+{
+    Color c = CLOUD;       /* 不透明，重疊的地方才不會有接縫 */
+    DrawCircleV((Vector2){ x, y }, 16.0f * s, c);
+    DrawCircleV((Vector2){ x + 20.0f * s, y - 9.0f * s }, 20.0f * s, c);
+    DrawCircleV((Vector2){ x + 42.0f * s, y }, 15.0f * s, c);
+    DrawRectangleRec((Rectangle){ x, y, 42.0f * s, 16.0f * s }, c);
+}
+
+/* 針葉樹：樹幹加上三層三角形。(x, base) 是樹幹底部中間 */
+static void draw_pine(float x, float base, float h, float w, Color color)
+{
+    DrawRectangleRec((Rectangle){ x - w * 0.08f, base - h * 0.25f, w * 0.16f, h * 0.25f }, TRUNK);
+    for (int tier = 0; tier < 3; tier++) {
+        float bottom = base - h * (0.15f + 0.25f * (float)tier);
+        float top = bottom - h * 0.45f;
+        float half = w * (0.5f - 0.12f * (float)tier);
+        DrawTriangle((Vector2){ x, top }, (Vector2){ x - half, bottom }, (Vector2){ x + half, bottom }, color);
+    }
+}
+
+/* 依世界座標分格，每格用固定亂數決定內容。tile 是格子的編號，sx 是格子左邊在畫面上的 X；
+ * margin 讓畫面兩邊外面的格子也畫到，寬的東西才不會突然出現 */
+#define FOR_EACH_TILE(scroll, size, margin, tile, sx)                                   \
+    for (int tile = (int)floorf(((scroll) - (margin)) / (size));                        \
+         (sx = (float)tile * (size) - (scroll)) < LOGIC_WIDTH + (margin); tile++)
+
+static void draw_background(const GameState *g)
+{
+    float d = g->distance;
+    float sx;
+
+    DrawRectangleGradientV(0, 0, LOGIC_WIDTH, (int)GROUND_Y, SKY_TOP, SKY_BOTTOM);
+
+    /* 雲：最遠，幾乎不動 */
+    FOR_EACH_TILE(d * 0.03f, 300.0f, 120.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 7u + 11u;
+        if (hash01(n) < 0.35f) continue;
+        draw_cloud(sx + 200.0f * hash01(n + 1), 70.0f + 110.0f * hash01(n + 2), 0.7f + 0.6f * hash01(n + 3));
+    }
+
+    draw_ridge(d * 0.06f, GROUND_Y, mountain_ridge, MOUNTAIN);
+    draw_ridge(d * 0.12f, GROUND_Y, hill_ridge, HILL);
+
+    /* 樹林：兩排針葉樹，後排淡、前排深，底下填滿，不會露出天空 */
+    const float back = 0.25f, front = 0.35f;
+    FOR_EACH_TILE(d * back, 26.0f, 40.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 5u + 101u;
+        draw_pine(sx + 10.0f * hash01(n), 402.0f, 70.0f + 40.0f * hash01(n + 1), 40.0f + 12.0f * hash01(n + 2),
+                  TREE_BACK);
+    }
+    DrawRectangle(0, 390, LOGIC_WIDTH, (int)GROUND_Y - 390, TREE_BACK);
+    FOR_EACH_TILE(d * front, 38.0f, 40.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 5u + 503u;
+        if (hash01(n + 3) < 0.25f) continue;
+        draw_pine(sx + 14.0f * hash01(n), 420.0f, 60.0f + 45.0f * hash01(n + 1), 38.0f + 14.0f * hash01(n + 2),
+                  TREE_FRONT);
+    }
+    DrawRectangle(0, 412, LOGIC_WIDTH, (int)GROUND_Y - 412, TREE_FRONT);
+
+    /* 草叢：最近的一層，矮矮的，不擋到障礙 */
+    FOR_EACH_TILE(d * 0.6f, 140.0f, 80.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 9u + 907u;
+        if (hash01(n) < 0.3f) continue;
+        float x = sx + 60.0f * hash01(n + 1), s = 0.7f + 0.5f * hash01(n + 2);
+        DrawCircleV((Vector2){ x, GROUND_Y - 2.0f }, 16.0f * s, BUSH);
+        DrawCircleV((Vector2){ x + 18.0f * s, GROUND_Y - 10.0f * s }, 18.0f * s, BUSH);
+        DrawCircleV((Vector2){ x + 38.0f * s, GROUND_Y - 2.0f }, 15.0f * s, BUSH);
+        DrawCircleV((Vector2){ x + 13.0f * s, GROUND_Y - 18.0f * s }, 7.0f * s, BUSH_LIGHT);
+    }
+}
+
+/* 地面：上面一層草，下面是泥土和小石頭，和障礙同速捲動 */
+static void draw_ground(const GameState *g)
+{
+    float d = g->distance;
+    float sx;
+    int top = (int)GROUND_Y;
+
+    DrawRectangleGradientV(0, top, LOGIC_WIDTH, LOGIC_HEIGHT - top, DIRT, DIRT_DARK);
+
+    /* 泥土裡的小石頭和深色斑點 */
+    FOR_EACH_TILE(d, 56.0f, 20.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 13u + 1301u;
+        float px = sx + 40.0f * hash01(n), py = GROUND_Y + 26.0f + 60.0f * hash01(n + 1);
+        if (hash01(n + 2) < 0.7f) {
+            float r = 2.5f + 3.0f * hash01(n + 3);
+            DrawEllipseV((Vector2){ px, py + 1.0f }, r * 1.4f, r, DIRT_DARK);
+            DrawEllipseV((Vector2){ px, py }, r * 1.4f, r, PEBBLE);
+        }
+        DrawRectangleRec((Rectangle){ sx + 50.0f * hash01(n + 4), GROUND_Y + 20.0f + 70.0f * hash01(n + 5),
+                                      4.0f, 3.0f }, DIRT_DARK);
+    }
+
+    /* 草皮與草尖。草尖稍微高出地面，腳踩在草裡 */
+    DrawRectangle(0, top, LOGIC_WIDTH, 10, GRASS);
+    DrawRectangle(0, top + 10, LOGIC_WIDTH, 3, GRASS_DARK);
+    FOR_EACH_TILE(d, 10.0f, 10.0f, tile, sx) {
+        unsigned n = (unsigned)tile * 3u + 1709u;
+        float h = 3.0f + 4.0f * hash01(n);
+        Color c = hash01(n + 1) < 0.5f ? GRASS : GRASS_DARK;
+        DrawTriangle((Vector2){ sx, GROUND_Y + 2.0f }, (Vector2){ sx + 3.0f, GROUND_Y - h },
+                     (Vector2){ sx + 6.0f, GROUND_Y + 2.0f }, c);
+    }
+}
+
 static void draw_world(const GameState *g)
 {
     const Color colors[OBSTACLE_TYPE_COUNT] = {
@@ -370,15 +530,8 @@ static void draw_world(const GameState *g)
         [OBSTACLE_BAR]     = EITHER,
     };
 
-    DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, LOGIC_HEIGHT - (int)GROUND_Y, GROUND);
-    DrawRectangle(0, (int)GROUND_Y, LOGIC_WIDTH, 3, MUTED);
-
-    /* 地面刻痕，讓玩家感覺得到速度 */
-    int shift = (int)g->distance % 80;
-    for (int x = -shift; x < LOGIC_WIDTH; x += 80) {
-        DrawRectangle(x, (int)GROUND_Y + 20, 30, 4, MUTED);
-        DrawRectangle(x + 45, (int)GROUND_Y + 48, 16, 4, MUTED);
-    }
+    draw_background(g);
+    draw_ground(g);
 
     for (int i = 0; i < MAX_ROADS; i++) {
         const Road *r = &g->roads[i];
