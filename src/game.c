@@ -37,9 +37,15 @@ static void set_phase(GameState *g, GamePhase phase)
     g->phase_time = 0.0f;
 }
 
+static Player new_player(void)
+{
+    return (Player){ .y = GROUND_Y, .on_ground = true,
+                     .jump_time = PLAYER_ANIM_IDLE, .land_time = PLAYER_ANIM_IDLE };
+}
+
 static void start_run(GameState *g)
 {
-    g->player = (Player){ .y = GROUND_Y, .on_ground = true };
+    g->player = new_player();
     for (int i = 0; i < MAX_OBSTACLES; i++) g->obstacles[i].active = false;
     for (int i = 0; i < MAX_ROADS; i++) g->roads[i].active = false;
     for (int i = 0; i < MAX_COINS; i++) g->coins[i].active = false;
@@ -669,6 +675,9 @@ static float road_ceiling(const Road *r)
 
 static void land(GameState *g, float y)
 {
+    g->player.land_time = 0.0f;
+    g->player.land_y = y;
+    g->player.land_speed = fmaxf(g->player.vy, 0.0f);
     g->player.y = y;
     g->player.vy = 0.0f;
     g->player.on_ground = true;
@@ -698,6 +707,8 @@ static void update_player(GameState *g, const GameInput *in, float dt)
     if (p->on_ground && in->jump_pressed) {
         p->vy = -JUMP_SPEED;
         p->on_ground = false;
+        p->jump_time = 0.0f;
+        p->jump_y = p->y;
         g->events |= EVENT_JUMP;
     } else if (p->on_ground && p->y < GROUND_Y && !road) {
         p->on_ground = false;   /* 走到洞或道路盡頭，開始落下 */
@@ -884,6 +895,9 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
         return;
     }
 
+    g->player.jump_time = fminf(g->player.jump_time + dt, PLAYER_ANIM_IDLE);
+    g->player.land_time = fminf(g->player.land_time + dt, PLAYER_ANIM_IDLE);
+
     /* 衝刺期間不能操作，按鍵都不理會 */
     if (game_dashing(g)) update_dash(g, dt);
     else update_player(g, in, dt);
@@ -980,8 +994,7 @@ void game_init(GameState *g, uint32_t seed)
 {
     *g = (GameState){0};
     g->phase = PHASE_MENU;
-    g->player.y = GROUND_Y;
-    g->player.on_ground = true;
+    g->player = new_player();
     g->speed = SPEED_START;
     g->progress.characters_unlocked = 1u << CHARACTER_A;
     g->progress.accessory_selected = ACCESSORY_NONE;

@@ -25,6 +25,7 @@
 #define PLAYER_STAND_H  48.0f
 #define PLAYER_DUCK_W   56.0f
 #define PLAYER_DUCK_H   28.0f
+#define PLAYER_ANIM_IDLE 1.0f   /* 起跳、落地的計時最多累積到這裡，比所有動畫都長 */
 #define GRAVITY         2800.0f
 #define JUMP_SPEED      900.0f
 #define FAST_FALL_SPEED 1000.0f /* 空中按住蹲下時的最低下墜速度 */

@@ -813,6 +813,80 @@ static void draw_ground(const GameState *g)
     }
 }
 
+/* ---- 玩家方塊的動畫：起跳拉長、空中傾斜、落地壓扁、揚起灰塵、跑步彈跳 ---- */
+
+static const Color DUST = { 238, 232, 216, 255 };
+
+/* 寬、高的倍數。起跳時一瞬間拉長變窄，很快收回；空中依速度微微拉長，最高點恢復原狀；
+ * 落地時壓扁變寬，再稍微彈高一點才停下。落得越快壓得越扁 */
+static Vector2 player_squash(const Player *pl)
+{
+    float stretch = 0.22f * expf(-pl->jump_time * 12.0f);
+    if (!pl->on_ground) stretch += 0.10f * fminf(fabsf(pl->vy) / JUMP_SPEED, 1.0f);
+
+    float t = pl->land_time;
+    float squash = 0.3f * fminf(pl->land_speed / JUMP_SPEED, 1.3f) * expf(-t * 16.0f) * cosf(t * 32.0f);
+
+    return (Vector2){ 1.0f - 0.7f * stretch + 0.8f * squash, 1.0f + stretch - squash };
+}
+
+/* 起跳時腳下噴出一小團灰塵，落地時往前後兩邊揚起。灰塵留在地上，跟著地面往左捲走 */
+static void draw_dust(const GameState *g)
+{
+    const Player *pl = &g->player;
+    const float life = 0.35f;
+    float cx = PLAYER_X + PLAYER_STAND_W / 2.0f;
+
+    if (pl->jump_time < life) {
+        float t = pl->jump_time / life, drift = g->speed * pl->jump_time;
+        for (int i = 0; i < 4; i++) {
+            float x = cx - 12.0f + 8.0f * (float)i - drift - 18.0f * t;
+            float y = pl->jump_y - 2.0f - (4.0f + 3.0f * (float)(i % 2)) * t;
+            float r = (3.0f + (float)(i % 2)) * (1.0f - 0.4f * t);
+            DrawCircleV((Vector2){ x, y }, r, Fade(DUST, 0.8f * (1.0f - t)));
+        }
+    }
+
+    if (pl->land_time < life && pl->land_speed > JUMP_SPEED * 0.3f) {
+        float t = pl->land_time / life, drift = g->speed * pl->land_time;
+        float power = fminf(pl->land_speed / JUMP_SPEED, 1.3f);
+        for (int i = 0; i < 6; i++) {
+            float side = i % 2 ? 1.0f : -1.0f, k = (float)(i / 2);
+            float x = cx + side * (14.0f + 8.0f * k + 36.0f * power * t) - drift;
+            float y = pl->land_y - 3.0f - (5.0f + 4.0f * k) * power * t * (2.0f - t);
+            float r = (3.0f + k) * (1.0f - 0.4f * t);
+            DrawCircleV((Vector2){ x, y }, r, Fade(DUST, 0.85f * (1.0f - t)));
+        }
+    }
+}
+
+/* 方塊、眼睛和頭帶一起伸縮、傾斜。底部中間固定，伸縮時腳不會離地 */
+static void draw_player_block(const GameState *g, Box p, Color body)
+{
+    const Player *pl = &g->player;
+    Vector2 s = player_squash(pl);
+    /* 空中往前後傾：往上時抬頭，往下時低頭 */
+    float angle = pl->on_ground ? 0.0f : fmaxf(-1.0f, fminf(pl->vy / JUMP_SPEED, 1.0f)) * 8.0f;
+    /* 跑步時每一步彈一下 */
+    float bob = pl->on_ground ? -fabsf(sinf(g->distance / 16.0f)) * 1.5f : 0.0f;
+    float bottom = p.y + p.h + bob;
+
+    rlPushMatrix();
+    rlTranslatef(p.x + p.w / 2.0f, bottom - p.h * s.y / 2.0f, 0.0f);
+    rlRotatef(angle, 0.0f, 0.0f, 1.0f);
+    rlScalef(s.x, s.y, 1.0f);
+    float x = -p.w / 2.0f, y = -p.h / 2.0f;
+    DrawRectangleRec((Rectangle){ x, y, p.w, p.h }, body);
+    DrawRectangleRec((Rectangle){ x + p.w - 14.0f, y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
+    int worn = g->progress.accessory_selected;
+    if (worn != ACCESSORY_NONE) {
+        Color band = ACCESSORIES[worn].color;
+        if (body.a < 255) band = Fade(band, 0.35f);    /* 無敵閃爍時和身體一起變淡 */
+        draw_headband(x, y, p.w, 1.0f, band, g->distance / 300.0f);
+    }
+    rlPopMatrix();
+}
+
 static void draw_world(const GameState *g)
 {
     draw_background(g);
@@ -852,15 +926,9 @@ static void draw_world(const GameState *g)
     Box p = game_player_box(g);
     Color body = CHARACTERS[g->progress.character_selected].color;
     draw_skill_effect(g, p, body);
+    draw_dust(g);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
-    DrawRectangleRec((Rectangle){ p.x, p.y, p.w, p.h }, body);
-    DrawRectangleRec((Rectangle){ p.x + p.w - 14.0f, p.y + 8.0f, 6.0f, 6.0f }, RAYWHITE);
-    int worn = g->progress.accessory_selected;
-    if (worn != ACCESSORY_NONE) {
-        Color band = ACCESSORIES[worn].color;
-        if (body.a < 255) band = Fade(band, 0.35f);    /* 無敵閃爍時和身體一起變淡 */
-        draw_headband(p.x, p.y, p.w, 1.0f, band, g->distance / 300.0f);
-    }
+    draw_player_block(g, p, body);
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
     if (g->shield_ready) {
