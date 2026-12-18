@@ -126,6 +126,8 @@ final-report/
 │   └── render.h / render.c
 ├── tests/
 │   └── test_game.c      邏輯測試,不需要 raylib
+├── tools/
+│   └── make_music.c     合成背景音樂 music.ogg（不屬於遊戲本身）
 └── assets/
     ├── images/
     ├── sounds/
@@ -482,7 +484,7 @@ while (!WindowShouldClose() && !game.quit_requested) {
 | `EVENT_DEATH` | 低沉撞擊音，背景音樂停止 |
 | 遊戲中 | 背景音樂循環，暫停時一起暫停 |
 
-短音效用 WAV（可用 sfxr 類工具產生），背景音樂用 OGG。
+短音效用 WAV（可用 sfxr 類工具產生），背景音樂用 OGG：`tools/make_music.c` 合成的 140 BPM 輕快電子樂，約 55 秒，頭尾無縫循環，音量比音效小，不會蓋過音效。
 
 **美術主題：森林冒險**
 
