@@ -17,13 +17,10 @@ static const Color GROUND    = { 203, 213, 224, 255 };
 static const Color PLAYER    = {  49, 130, 206, 255 };
 static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color FLYER     = { 197,  48,  48, 255 };
-static const Color EITHER    = { 128,  90, 213, 255 };   /* 可蹲可跳 */
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 static const Color COIN_DEEP  = { 214, 150,  28, 255 };   /* 金幣的內圈與刻痕 */
 static const Color COIN_LIGHT = { 255, 236, 150, 255 };   /* 金幣的反光 */
-static const Color WALL      = { 160,  98,  72, 255 };
-static const Color MORTAR    = { 120,  70,  52, 255 };
 static const Color SHIELD    = {  49, 151, 149, 255 };
 
 /* 森林：天空、遠山、樹林、草叢、地面。越遠越淡、越偏藍。
@@ -43,6 +40,33 @@ static const Color GRASS_DARK   = {  82, 148,  60, 255 };
 static const Color DIRT         = { 150, 108,  70, 255 };
 static const Color DIRT_DARK    = { 112,  78,  50, 255 };
 static const Color PEBBLE       = { 182, 144, 104, 255 };
+
+/* 森林障礙：比背景深、飽和，一眼就看得出來 */
+static const Color WOOD         = { 139,  94,  60, 255 };
+static const Color WOOD_DARK    = {  98,  64,  42, 255 };
+static const Color WOOD_LIGHT   = { 204, 160, 110, 255 };
+static const Color STONE        = { 128, 132, 140, 255 };
+static const Color STONE_MID    = { 112, 116, 126, 255 };
+static const Color STONE_DARK   = {  78,  82,  92, 255 };
+static const Color STONE_LIGHT  = { 168, 172, 178, 255 };
+static const Color MOSS         = {  96, 150,  62, 255 };
+static const Color BEE          = { 244, 192,  40, 255 };
+static const Color BEE_STRIPE   = {  42,  36,  32, 255 };
+static const Color WING         = { 226, 240, 250, 255 };
+static const Color WING_EDGE    = { 160, 188, 208, 255 };
+static const Color CROW         = {  46,  46,  60, 255 };
+static const Color CROW_LIGHT   = {  78,  80, 100, 255 };
+static const Color BEAK         = { 236, 150,  40, 255 };
+static const Color VINE         = {  60, 112,  56, 255 };
+static const Color VINE_DARK    = {  44,  86,  46, 255 };
+static const Color LEAF         = {  96, 160,  72, 255 };
+static const Color LEAF_DARK    = {  72, 130,  60, 255 };
+static const Color BRANCH       = { 182, 124,  74, 255 };
+static const Color BRANCH_EDGE  = {  58,  36,  24, 255 };
+static const Color THORN        = { 190,  44,  44, 255 };   /* 刺是鮮紅色，紅色就是危險 */
+static const Color THORN_LIGHT  = { 230,  90,  74, 255 };
+static const Color THORN_DARK   = {  84,  22,  28, 255 };   /* 輪廓，讓刺在草地和樹林前面都看得清楚 */
+static const Color THORN_TIP    = { 255, 216, 176, 255 };
 
 /* 角色畫面的說明文字。名稱與技能在 M2.5 定案前都是暫定。 */
 typedef struct {
@@ -211,46 +235,9 @@ static void draw_headband(float x, float y, float w, float scale, Color color, f
     DrawRectangleRec((Rectangle){ x - 4.0f * s, knot_y - 3.0f * s, 5.0f * s, 6.0f * s }, dark);
 }
 
-/* 一排尖刺。tip_y 是尖端，base_y 是底部，尖端可朝上或朝下。 */
-static void draw_teeth(float x, float w, int count, float tip_y, float base_y, Color color)
+/* 牆壁前面閃爍的按鍵提示 */
+static void draw_wall_key(const GameState *g, const Obstacle *o)
 {
-    float tooth = w / (float)count;
-    for (int n = 0; n < count; n++) {
-        Vector2 left  = { x + tooth * (float)n, base_y };
-        Vector2 right = { left.x + tooth, base_y };
-        Vector2 tip   = { left.x + tooth / 2.0f, tip_y };
-        /* raylib 的三角形頂點要逆時針 */
-        if (tip_y < base_y) DrawTriangle(tip, left, right, color);
-        else DrawTriangle(tip, right, left, color);
-    }
-}
-
-static void draw_trap(const Obstacle *o)
-{
-    const float teeth = 40.0f;
-    if (o->hidden >= 1.0f) return;
-
-    Box b = game_obstacle_box(o);
-    if (o->type == OBSTACLE_TRAP_BELOW) {
-        draw_teeth(b.x, b.w, 3, b.y, b.y + b.h, FLYER);
-    } else {
-        float base = b.y + b.h - teeth;
-        if (base > 0.0f) DrawRectangleRec((Rectangle){ b.x, 0.0f, b.w, base }, ACCENT);
-        draw_teeth(b.x, b.w, 3, b.y + b.h, base, ACCENT);
-    }
-}
-
-/* 磚牆，中間是閃爍的按鍵提示 */
-static void draw_wall(const GameState *g, const Obstacle *o)
-{
-    DrawRectangleRec((Rectangle){ o->x, o->y, o->w, o->h }, WALL);
-    for (int row = 0; (float)row * 20.0f < o->h; row++) {
-        float y = o->y + (float)row * 20.0f;
-        DrawRectangleRec((Rectangle){ o->x, y, o->w, 2.0f }, MORTAR);
-        float joint = o->x + (row % 2 ? o->w / 2.0f : o->w / 4.0f);
-        DrawRectangleRec((Rectangle){ joint, y, 2.0f, 20.0f }, MORTAR);
-    }
-
     const float size = 40.0f;
     Rectangle key = { o->x + (o->w - size) / 2.0f, GROUND_Y - PLAYER_STAND_H - 60.0f, size, size };
     bool  lit = (int)(g->phase_time * 10.0f) % 2 == 0;
@@ -280,20 +267,24 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     }
 }
 
-/* 撞飛、炸開時整組障礙用的代表色 */
-static Color obstacle_color(const Obstacle *o, const Color *colors)
+/* 中飛行障礙（烏鴉，可蹲可跳）；其餘飛行障礙是低飛的蜜蜂，要跳 */
+static bool flies_mid(const Obstacle *o)
 {
-    if (o->type == OBSTACLE_WALL) return WALL;
-    if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) return FLYER;
-    if (o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID) return EITHER;
-    return colors[o->type];
+    return o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;
 }
 
-/* 被 C 撞飛的障礙（方塊版，M4 換成正式的圖）：整組當成一塊，繞中心旋轉 */
-static void draw_knocked(const Obstacle *o, Color color)
+/* B 把障礙炸成粒子時，粒子的顏色 */
+static Color obstacle_color(const Obstacle *o)
 {
-    Rectangle r = { o->x + o->w / 2.0f, o->y + o->h / 2.0f, o->w, o->h };
-    DrawRectanglePro(r, (Vector2){ o->w / 2.0f, o->h / 2.0f }, o->angle, color);
+    switch (o->type) {
+    case OBSTACLE_WALL:       return STONE;
+    case OBSTACLE_SPIKE:
+    case OBSTACLE_TRAP_BELOW:
+    case OBSTACLE_TRAP_ABOVE: return THORN;
+    case OBSTACLE_FLYING:     return flies_mid(o) ? CROW : BEE;
+    case OBSTACLE_HANGING:    return VINE;
+    default:                  return WOOD;    /* 樹樁、樹枝 */
+    }
 }
 
 /* 0 到 1 的固定亂數，同一個 n 每次都一樣 */
@@ -378,6 +369,309 @@ static void draw_skill_effect(const GameState *g, Box p, Color body)
         float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 120.0f);
         DrawRectangleRec((Rectangle){ x, y, 90.0f, 2.0f }, Fade(MUTED, 0.6f));
     }
+}
+
+/* ---- 森林障礙。每個函式畫在 (x, y) 為左上角、w × h 的範圍裡，撞飛時由外面加上旋轉 ---- */
+
+static void draw_stump(float x, float y, float w, float h)
+{
+    float top = y + 4.0f, bottom = y + h;
+    /* 樹根往兩邊張開 */
+    DrawTriangle((Vector2){ x + 5.0f, bottom - 10.0f }, (Vector2){ x - 2.0f, bottom }, (Vector2){ x + 9.0f, bottom },
+                 WOOD_DARK);
+    DrawTriangle((Vector2){ x + w - 5.0f, bottom - 10.0f }, (Vector2){ x + w - 9.0f, bottom },
+                 (Vector2){ x + w + 2.0f, bottom }, WOOD_DARK);
+    DrawRectangleRec((Rectangle){ x + 2.0f, top, w - 4.0f, bottom - top }, WOOD);
+    DrawRectangleRec((Rectangle){ x + w - 8.0f, top, 6.0f, bottom - top }, WOOD_DARK);   /* 背光的一側 */
+    for (float bx = x + 7.0f; bx < x + w - 12.0f; bx += 8.0f)                          /* 樹皮紋路 */
+        DrawRectangleRec((Rectangle){ bx, top + 9.0f, 2.0f, h - 18.0f }, WOOD_DARK);
+    /* 切面和年輪 */
+    Vector2 c = { x + w / 2.0f, top };
+    DrawEllipseV(c, w / 2.0f - 1.0f, 4.5f, WOOD_DARK);
+    DrawEllipseV(c, w / 2.0f - 2.5f, 3.5f, WOOD_LIGHT);
+    DrawEllipseV(c, w / 4.0f, 2.0f, WOOD);
+    DrawEllipseV(c, w / 9.0f, 1.0f, WOOD_LIGHT);
+}
+
+static void draw_stone(float x, float y, float w, float h)
+{
+    DrawRectangleRounded((Rectangle){ x, y + 2.0f, w, h - 2.0f }, 0.6f, 8, STONE_DARK);
+    DrawRectangleRounded((Rectangle){ x, y + 2.0f, w - 5.0f, h - 7.0f }, 0.6f, 8, STONE);
+    DrawEllipseV((Vector2){ x + w * 0.3f, y + h * 0.32f }, w * 0.12f, h * 0.08f, STONE_LIGHT);
+    DrawLineEx((Vector2){ x + w * 0.62f, y + h * 0.48f }, (Vector2){ x + w * 0.46f, y + h * 0.68f }, 1.5f, STONE_DARK);
+    DrawEllipseV((Vector2){ x + w * 0.45f, y + 5.0f }, w * 0.4f, 4.0f, MOSS);   /* 頂上的青苔 */
+}
+
+/* 蜜蜂：低飛，要跳。頭朝左，迎面飛來；t 讓翅膀拍動 */
+static void draw_bee(float x, float y, float w, float h, float t)
+{
+    float cx = x + w / 2.0f + 2.0f, cy = y + h / 2.0f + 3.0f;
+    float rx = 15.0f, ry = 10.0f;
+    float flap = fabsf(sinf(t));
+
+    for (int k = 0; k < 2; k++) {               /* 翅膀在身體後面 */
+        Vector2 wing = { cx + 4.0f * (float)k - 2.0f, cy - ry - 2.0f * flap };
+        DrawEllipseV(wing, 8.0f, 3.0f + 6.0f * flap, WING_EDGE);
+        DrawEllipseV(wing, 6.5f, 2.0f + 5.0f * flap, WING);
+    }
+    DrawTriangle((Vector2){ cx + rx - 2.0f, cy - 3.0f }, (Vector2){ cx + rx - 2.0f, cy + 3.0f },
+                 (Vector2){ cx + rx + 6.0f, cy }, BEE_STRIPE);           /* 尾針 */
+    DrawEllipseV((Vector2){ cx, cy }, rx + 1.5f, ry + 1.5f, BEE_STRIPE);
+    DrawEllipseV((Vector2){ cx, cy }, rx, ry, BEE);
+    for (int k = 0; k < 2; k++) {               /* 條紋：高度跟著橢圓的輪廓 */
+        float sx = cx - 3.0f + 8.0f * (float)k;
+        float dx = (sx + 2.0f - cx) / rx;
+        float half = ry * sqrtf(fmaxf(0.0f, 1.0f - dx * dx));
+        DrawRectangleRec((Rectangle){ sx, cy - half, 4.0f, 2.0f * half }, BEE_STRIPE);
+    }
+    Vector2 head = { cx - rx - 2.0f, cy - 1.0f };
+    DrawLineEx((Vector2){ head.x, head.y - 6.0f }, (Vector2){ head.x - 5.0f, head.y - 12.0f }, 1.5f, BEE_STRIPE);
+    DrawCircleV(head, 7.5f, BEE_STRIPE);
+    DrawCircleV((Vector2){ head.x - 2.5f, head.y - 2.0f }, 2.2f, RAYWHITE);
+}
+
+/* 烏鴉：中飛，可蹲可跳。頭朝左；t 讓翅膀上下拍 */
+static void draw_crow(float x, float y, float w, float h, float t)
+{
+    float cx = x + w / 2.0f, cy = y + h / 2.0f + 2.0f;
+    float flap = sinf(t);
+
+    DrawTriangle((Vector2){ cx + 9.0f, cy }, (Vector2){ cx + 23.0f, cy - 6.0f }, (Vector2){ cx + 23.0f, cy + 6.0f },
+                 CROW);                                                  /* 尾巴 */
+    DrawEllipseV((Vector2){ cx + 2.0f, cy + 1.0f }, 14.0f, 8.5f, CROW);
+    DrawCircleV((Vector2){ cx - 11.0f, cy - 3.0f }, 7.5f, CROW);
+    DrawTriangle((Vector2){ cx - 16.0f, cy - 6.0f }, (Vector2){ cx - 16.0f, cy }, (Vector2){ cx - 23.0f, cy - 2.0f },
+                 BEAK);
+    DrawCircleV((Vector2){ cx - 13.0f, cy - 5.0f }, 2.2f, RAYWHITE);
+    DrawCircleV((Vector2){ cx - 13.5f, cy - 5.0f }, 1.1f, BLACK);
+    DrawTriangle((Vector2){ cx - 5.0f, cy - 1.0f }, (Vector2){ cx + 10.0f, cy - 1.0f },
+                 (Vector2){ cx + 6.0f, cy - 1.0f - 15.0f * flap }, CROW_LIGHT);   /* 翅膀 */
+}
+
+/* 一團雜亂的藤蔓，從 y 垂到 y + h：幾條彎曲的藤，葉子的大小、位置、深淺都不一樣，有些超出左右邊緣。
+ * 底部是一團葉子，最低點就是 y + h，要蹲過的高度看得出來。
+ * seed 讓每團長得不同；葉子依離頂端的距離決定，捲動時不會變 */
+static void draw_vines(float x, float y, float w, float h, unsigned seed)
+{
+    const int strands = 4;
+    float bottom = y + h;
+    if (h <= 4.0f) return;
+
+    for (int k = 0; k < strands; k++) {
+        unsigned n = seed * 31u + (unsigned)k * 7u;
+        float base_x = x + w * (0.15f + 0.7f * (float)k / (float)(strands - 1));
+        float phase = 6.28f * hash01(n), amp = 2.0f + 3.0f * hash01(n + 1);
+        float end = bottom - 4.0f - 8.0f * hash01(n + 2);
+        Color c = k % 2 ? VINE : VINE_DARK;
+        Vector2 prev = { base_x + amp * sinf(phase), y };
+        for (float sy = y + 8.0f; prev.y < end; sy += 8.0f) {
+            float yy = fminf(sy, end);
+            Vector2 next = { base_x + amp * sinf(phase + (yy - y) * 0.06f), yy };
+            DrawLineEx(prev, next, 3.0f, c);
+            prev = next;
+        }
+    }
+
+    int row = 0;
+    for (float ly = y + 4.0f; ly < bottom - 8.0f; ly += 7.0f, row++) {
+        unsigned n = seed * 977u + (unsigned)row * 13u;
+        int count = 1 + (int)(2.99f * hash01(n));
+        for (int i = 0; i < count; i++) {
+            unsigned m = n + 1u + (unsigned)i * 3u;
+            float lx = x - 4.0f + (w + 8.0f) * hash01(m);
+            float r = 2.5f + 3.5f * hash01(m + 1);
+            float pick = hash01(m + 2);
+            Color c = pick < 0.45f ? LEAF : pick < 0.8f ? LEAF_DARK : VINE;
+            DrawEllipseV((Vector2){ lx, ly }, r * 1.3f, r, c);
+        }
+    }
+
+    for (int i = 0; i < 6; i++) {
+        unsigned n = seed * 53u + (unsigned)i * 5u + 9001u;
+        float r = 4.0f + 2.0f * hash01(n);
+        float lx = x + 2.0f + (w - 4.0f) * ((float)i + 0.5f) / 6.0f + (hash01(n + 1) - 0.5f) * 4.0f;
+        float ly = bottom - r - (i % 2 ? 3.0f * hash01(n + 2) : 0.0f);
+        DrawEllipseV((Vector2){ lx, ly }, r * 1.25f, r, i % 3 ? LEAF_DARK : LEAF);
+    }
+}
+
+/* 荊棘：一排紅色的刺，有深色輪廓，尖端可朝上或朝下 */
+static void draw_thorns(float x, float w, int count, float tip_y, float base_y)
+{
+    float tooth = w / (float)count;
+    float len = fabsf(base_y - tip_y);
+    float toward_base = tip_y < base_y ? 1.0f : -1.0f;
+    float tip_len = fminf(len * 0.3f, 10.0f);
+    if (len <= 0.0f) return;
+
+    for (int n = 0; n < count; n++) {
+        float left = x + tooth * (float)n, mid = left + tooth / 2.0f;
+        Vector2 tip = { mid, tip_y };
+        DrawTriangle((Vector2){ mid, tip_y - toward_base * 2.0f }, (Vector2){ left - 0.5f, base_y },
+                     (Vector2){ left + tooth + 0.5f, base_y }, THORN_DARK);
+        DrawTriangle(tip, (Vector2){ left + 1.5f, base_y }, (Vector2){ left + tooth - 1.5f, base_y }, THORN);
+        DrawTriangle(tip, (Vector2){ left + 1.5f, base_y }, (Vector2){ mid - 0.5f, base_y }, THORN_LIGHT);
+        float half = (tooth / 2.0f - 1.5f) * tip_len / len;
+        float ty = tip_y + toward_base * tip_len;
+        DrawTriangle(tip, (Vector2){ mid - half, ty }, (Vector2){ mid + half, ty }, THORN_TIP);
+    }
+}
+
+/* 地上的荊棘底部的一小團葉子 */
+static void draw_thorn_base(float x, float w, float base_y)
+{
+    int count = (int)(w / 8.0f) + 1;
+    for (int i = 0; i < count; i++) {
+        float lx = x + w * ((float)i + 0.5f) / (float)count;
+        DrawEllipseV((Vector2){ lx, base_y - 2.0f }, 5.0f, 3.0f, i % 2 ? LEAF : LEAF_DARK);
+    }
+}
+
+/* 小尖刺：一團半圓形的紅色荊棘，刺往外放射，刺尖碰到 (x, y, w, h) 的邊。
+ * 範圍很小，所以用實心的一團加上深色輪廓，比細細的刺醒目 */
+static void draw_bramble(float x, float y, float w, float h)
+{
+    Vector2 c = { x + w / 2.0f, y + h };
+    float rx = w / 2.0f, ry = h;
+    for (int pass = 0; pass < 2; pass++) {        /* 先畫深色輪廓，再畫紅色本體 */
+        float grow = pass == 0 ? 1.5f : 0.0f;
+        Color body = pass == 0 ? THORN_DARK : THORN;
+        for (int k = 0; k < 5; k++) {
+            float a = (-160.0f + 35.0f * (float)k) * DEG2RAD;
+            Vector2 dir = { cosf(a), sinf(a) };
+            Vector2 side = { -dir.y, dir.x };
+            Vector2 root = { c.x + dir.x * rx * 0.45f, c.y + dir.y * ry * 0.45f };
+            Vector2 tip = { c.x + dir.x * (rx + grow), c.y + dir.y * (ry + grow) };
+            float half = 3.2f + grow;
+            DrawTriangle(tip, (Vector2){ root.x + side.x * half, root.y + side.y * half },
+                         (Vector2){ root.x - side.x * half, root.y - side.y * half }, body);
+            if (pass == 1) DrawCircleV((Vector2){ tip.x - dir.x * 1.2f, tip.y - dir.y * 1.2f }, 1.1f, THORN_TIP);
+        }
+        /* 半個橢圓，只畫地面以上 */
+        float hx = rx * 0.62f + grow, hy = ry * 0.62f + grow;
+        for (int a = 180; a < 360; a += 15) {
+            float a0 = (float)a * DEG2RAD, a1 = (float)(a + 15) * DEG2RAD;
+            DrawTriangle(c, (Vector2){ c.x + cosf(a0) * hx, c.y + sinf(a0) * hy },
+                         (Vector2){ c.x + cosf(a1) * hx, c.y + sinf(a1) * hy }, body);
+        }
+    }
+    DrawEllipseV((Vector2){ c.x - rx * 0.2f, c.y - ry * 0.35f }, 2.5f, 1.6f, THORN_LIGHT);   /* 反光 */
+    DrawEllipseV((Vector2){ x + 1.0f, y + h - 1.5f }, 4.0f, 2.0f, LEAF_DARK);
+    DrawEllipseV((Vector2){ x + w - 1.0f, y + h - 1.5f }, 4.0f, 2.0f, LEAF);
+}
+
+/* 樹枝：浮空橫桿，可蹲可跳 */
+/* 範圍很小，用深色輪廓、亮一點的木頭和白色的切面讓它醒目。
+ * 下面不長葉子：蹲下時頭頂離樹枝只有幾 px，葉子垂下來會看起來像撞到 */
+static void draw_branch(float x, float y, float w, float h)
+{
+    Vector2 fork = { x + 5.0f, y + 1.0f }, twig = { x + 1.0f, y - 6.0f };
+    DrawLineEx(fork, twig, 4.5f, BRANCH_EDGE);                       /* 往上的一小截分岔 */
+    DrawLineEx(fork, twig, 2.0f, BRANCH);
+    DrawRectangleRounded((Rectangle){ x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f }, 1.0f, 6, BRANCH_EDGE);
+    DrawRectangleRounded((Rectangle){ x, y, w, h }, 1.0f, 6, BRANCH);
+    DrawRectangleRec((Rectangle){ x + 2.0f, y + 1.0f, w - 7.0f, 1.5f }, WOOD_LIGHT);   /* 上緣的亮面 */
+    DrawEllipseV((Vector2){ x + w - 1.5f, y + h / 2.0f }, 2.0f, h / 2.0f, WOOD_LIGHT); /* 切面 */
+    DrawCircleV((Vector2){ x + w - 1.5f, y + h / 2.0f }, 0.8f, WOOD_DARK);
+
+    Vector2 leaves[2] = { { x + w - 7.0f, y - 3.5f }, { twig.x + 1.0f, twig.y - 2.0f } };
+    for (int k = 0; k < 2; k++) {
+        DrawEllipseV(leaves[k], 5.5f - (float)k, 3.5f - 0.5f * (float)k, VINE_DARK);
+        DrawEllipseV(leaves[k], 4.5f - (float)k, 2.5f - 0.5f * (float)k, LEAF);
+    }
+}
+
+/* 岩壁：一層層不規則的石塊，有些長了青苔。slot 讓每面牆的石塊排法不同 */
+static void draw_rock_wall(float x, float y, float w, float h, int slot)
+{
+    const float row_h = 24.0f;
+    DrawRectangleRec((Rectangle){ x, y, w, h }, STONE_DARK);
+    for (int row = 0; (float)row * row_h < h; row++) {
+        unsigned n = (unsigned)(slot * 64 + row) * 4u + 3001u;
+        float ry = y + (float)row * row_h;
+        float rh = fminf(row_h, y + h - ry) - 3.0f;
+        if (rh < 4.0f) break;
+        float split = w * (0.3f + 0.4f * hash01(n));
+        Color a = hash01(n + 1) < 0.5f ? STONE : STONE_MID;
+        Color b = hash01(n + 2) < 0.5f ? STONE : STONE_MID;
+        DrawRectangleRounded((Rectangle){ x + 1.5f, ry + 1.5f, split - 3.0f, rh }, 0.4f, 4, a);
+        DrawRectangleRounded((Rectangle){ x + split + 1.5f, ry + 1.5f, w - split - 3.0f, rh }, 0.4f, 4, b);
+        DrawRectangleRec((Rectangle){ x + 4.0f, ry + 3.0f, split - 10.0f, 2.0f }, STONE_LIGHT);
+        if (hash01(n + 3) < 0.3f)
+            DrawEllipseV((Vector2){ x + split + (w - split) / 2.0f, ry + 3.0f }, (w - split) / 2.5f, 3.0f, MOSS);
+    }
+}
+
+/* 障礙本體，(x, y) 是左上角：平常是 o->x、o->y，撞飛時是旋轉中心座標系裡的 (-w/2, -h/2)。
+ * slot 是障礙在陣列裡的位置，用來決定樹樁或石頭這類固定的變化 */
+static void draw_obstacle_shape(const GameState *g, const Obstacle *o, int slot, float x, float y)
+{
+    float unit = o->w / (float)o->count;
+    switch (o->type) {
+    case OBSTACLE_SMALL:
+    case OBSTACLE_LARGE:
+        for (int n = 0; n < o->count; n++) {
+            float ux = x + unit * (float)n + 1.0f;
+            float stone_chance = o->type == OBSTACLE_SMALL ? 0.5f : 0.3f;
+            if (hash01((unsigned)(slot * 8 + n) + 4001u) < stone_chance) draw_stone(ux, y, unit - 2.0f, o->h);
+            else draw_stump(ux, y, unit - 2.0f, o->h);
+        }
+        break;
+    case OBSTACLE_FLYING:
+        for (int n = 0; n < o->count; n++) {
+            float ux = x + unit * (float)n;
+            if (flies_mid(o)) draw_crow(ux, y, unit, o->h, g->distance / 40.0f + (float)n);
+            else draw_bee(ux, y, unit, o->h, g->distance / 10.0f + (float)n);
+        }
+        break;
+    case OBSTACLE_HANGING: draw_vines(x, y, o->w, o->h, (unsigned)slot); break;
+    case OBSTACLE_SPIKE:   draw_bramble(x, y, o->w, o->h); break;
+    case OBSTACLE_BAR:     draw_branch(x, y, o->w, o->h); break;
+    case OBSTACLE_WALL:    draw_rock_wall(x, y, o->w, o->h, slot); break;
+    case OBSTACLE_TRAP_BELOW:
+    case OBSTACLE_TRAP_ABOVE: {
+        if (o->hidden >= 1.0f) break;
+        Box b = game_obstacle_box(o);          /* 刺出途中只畫露出的部分 */
+        float bx = b.x - o->x + x, by = b.y - o->y + y;
+        if (o->type == OBSTACLE_TRAP_BELOW) {
+            draw_thorns(bx, b.w, 3, by, by + b.h);
+            draw_thorn_base(bx, b.w, by + b.h);
+        } else {
+            const float teeth = 40.0f;
+            float base = by + b.h - teeth;
+            draw_vines(bx, by, b.w, base - by + 4.0f, (unsigned)slot + 77u);   /* 上方垂下的藤蔓，刺長在底下 */
+            draw_thorns(bx, b.w, 3, by + b.h, base);
+        }
+        break;
+    }
+    default: break;
+    }
+}
+
+/* 被 C 撞飛的障礙：整組繞中心旋轉 */
+static void draw_knocked(const GameState *g, const Obstacle *o, int slot)
+{
+    rlPushMatrix();
+    rlTranslatef(o->x + o->w / 2.0f, o->y + o->h / 2.0f, 0.0f);
+    rlRotatef(o->angle, 0.0f, 0.0f, 1.0f);
+    draw_obstacle_shape(g, o, slot, -o->w / 2.0f, -o->h / 2.0f);
+    rlPopMatrix();
+}
+
+/* 上層道路：木棧道。木板的接縫只畫畫面裡的部分 */
+static void draw_boardwalk(const Road *r)
+{
+    const float plank = 24.0f, t = ROAD_THICKNESS;
+    DrawRectangleRec((Rectangle){ r->x, r->y, r->w, t }, WOOD);
+    DrawRectangleRec((Rectangle){ r->x, r->y, r->w, 4.0f }, WOOD_LIGHT);
+    DrawRectangleRec((Rectangle){ r->x, r->y + t - 4.0f, r->w, 4.0f }, WOOD_DARK);
+    float first = r->x + plank * fmaxf(1.0f, floorf(-r->x / plank));
+    for (float px = first; px < fminf(r->x + r->w - 4.0f, (float)LOGIC_WIDTH); px += plank) {
+        DrawRectangleRec((Rectangle){ px, r->y + 4.0f, 2.0f, t - 8.0f }, WOOD_DARK);
+        DrawCircleV((Vector2){ px - 5.0f, r->y + t / 2.0f }, 1.2f, WOOD_DARK);   /* 釘子 */
+    }
+    DrawRectangleRec((Rectangle){ r->x, r->y, 3.0f, t }, WOOD_DARK);
+    DrawRectangleRec((Rectangle){ r->x + r->w - 3.0f, r->y, 3.0f, t }, WOOD_DARK);
 }
 
 /* ---- 森林背景：三層以不同速度捲動，越遠越慢。全部由 distance 算出來，暫停時一起停下 ---- */
@@ -521,23 +815,13 @@ static void draw_ground(const GameState *g)
 
 static void draw_world(const GameState *g)
 {
-    const Color colors[OBSTACLE_TYPE_COUNT] = {
-        [OBSTACLE_SMALL]   = PLANT,
-        [OBSTACLE_LARGE]   = PLANT,
-        [OBSTACLE_FLYING]  = FLYER,
-        [OBSTACLE_HANGING] = ACCENT,
-        [OBSTACLE_SPIKE]   = FLYER,
-        [OBSTACLE_BAR]     = EITHER,
-    };
-
     draw_background(g);
     draw_ground(g);
 
     for (int i = 0; i < MAX_ROADS; i++) {
         const Road *r = &g->roads[i];
         if (!r->active) continue;
-        DrawRectangleRec((Rectangle){ r->x, r->y, r->w, ROAD_THICKNESS }, GROUND);
-        DrawRectangleRec((Rectangle){ r->x, r->y, r->w, 3.0f }, MUTED);
+        draw_boardwalk(r);
     }
 
     for (int i = 0; i < MAX_COINS; i++) {
@@ -548,31 +832,12 @@ static void draw_world(const GameState *g)
         const Obstacle *o = &g->obstacles[i];
         if (!o->active) continue;
         if (o->knocked) {
-            draw_knocked(o, obstacle_color(o, colors));
-            continue;
-        }
-        if (o->shattered) {
-            draw_shatter(o, i, obstacle_color(o, colors));
-            continue;
-        }
-        if (o->type == OBSTACLE_TRAP_BELOW || o->type == OBSTACLE_TRAP_ABOVE) {
-            draw_trap(o);
-            continue;
-        }
-        if (o->type == OBSTACLE_WALL) {
-            draw_wall(g, o);
-            continue;
-        }
-        if (o->type == OBSTACLE_SPIKE) {
-            draw_teeth(o->x, o->w, 2, o->y, o->y + o->h, FLYER);
-            continue;
-        }
-        bool  mid = o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;
-        Color color = mid ? EITHER : colors[o->type];
-        float w = o->w / (float)o->count;
-        for (int n = 0; n < o->count; n++) {
-            Rectangle r = { o->x + w * (float)n + 1.0f, o->y, w - 2.0f, o->h };
-            DrawRectangleRec(r, color);
+            draw_knocked(g, o, i);
+        } else if (o->shattered) {
+            draw_shatter(o, i, obstacle_color(o));
+        } else {
+            draw_obstacle_shape(g, o, i, o->x, o->y);
+            if (o->type == OBSTACLE_WALL) draw_wall_key(g, o);
         }
     }
 
@@ -867,7 +1132,7 @@ static void draw_help(void)
     } controls[] = {
         { { "SPACE", "UP" }, "Jump" },
         { { "DOWN", NULL },  "Duck, or drop fast in the air" },
-        { { wall_key, NULL }, "Break a brick wall" },
+        { { wall_key, NULL }, "Break a rock wall" },
         { { "P", "ESC" },    "Pause" },
         { { "F11", NULL },     "Fullscreen on / off" },
     };
@@ -883,7 +1148,7 @@ static void draw_help(void)
         "mean jump, coins dipping down",
         "mean duck.",
         "",
-        "Brick walls can't be jumped or",
+        "Rock walls can't be jumped or",
         "ducked: press F to break them.",
     };
     const int left = 50, right = 560;
