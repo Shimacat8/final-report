@@ -61,6 +61,8 @@ static const Color VINE         = {  60, 112,  56, 255 };
 static const Color VINE_DARK    = {  44,  86,  46, 255 };
 static const Color LEAF         = {  96, 160,  72, 255 };
 static const Color LEAF_DARK    = {  72, 130,  60, 255 };
+static const Color BRANCH       = { 182, 124,  74, 255 };
+static const Color BRANCH_EDGE  = {  58,  36,  24, 255 };
 static const Color THORN        = { 190,  44,  44, 255 };   /* 刺是鮮紅色，紅色就是危險 */
 static const Color THORN_LIGHT  = { 230,  90,  74, 255 };
 static const Color THORN_DARK   = {  84,  22,  28, 255 };   /* 輪廓，讓刺在草地和樹林前面都看得清楚 */
@@ -559,12 +561,24 @@ static void draw_bramble(float x, float y, float w, float h)
 }
 
 /* 樹枝：浮空橫桿，可蹲可跳 */
+/* 範圍很小，用深色輪廓、亮一點的木頭和白色的切面讓它醒目。
+ * 下面不長葉子：蹲下時頭頂離樹枝只有幾 px，葉子垂下來會看起來像撞到 */
 static void draw_branch(float x, float y, float w, float h)
 {
-    DrawRectangleRounded((Rectangle){ x - 2.0f, y, w + 4.0f, h }, 1.0f, 4, WOOD);
-    DrawRectangleRec((Rectangle){ x, y + h - 2.0f, w, 2.0f }, WOOD_DARK);
-    DrawEllipseV((Vector2){ x + w - 3.0f, y - 1.5f }, 4.0f, 2.5f, LEAF);
-    DrawEllipseV((Vector2){ x + 3.0f, y + h + 1.5f }, 3.5f, 2.0f, LEAF);
+    Vector2 fork = { x + 5.0f, y + 1.0f }, twig = { x + 1.0f, y - 6.0f };
+    DrawLineEx(fork, twig, 4.5f, BRANCH_EDGE);                       /* 往上的一小截分岔 */
+    DrawLineEx(fork, twig, 2.0f, BRANCH);
+    DrawRectangleRounded((Rectangle){ x - 1.5f, y - 1.5f, w + 3.0f, h + 3.0f }, 1.0f, 6, BRANCH_EDGE);
+    DrawRectangleRounded((Rectangle){ x, y, w, h }, 1.0f, 6, BRANCH);
+    DrawRectangleRec((Rectangle){ x + 2.0f, y + 1.0f, w - 7.0f, 1.5f }, WOOD_LIGHT);   /* 上緣的亮面 */
+    DrawEllipseV((Vector2){ x + w - 1.5f, y + h / 2.0f }, 2.0f, h / 2.0f, WOOD_LIGHT); /* 切面 */
+    DrawCircleV((Vector2){ x + w - 1.5f, y + h / 2.0f }, 0.8f, WOOD_DARK);
+
+    Vector2 leaves[2] = { { x + w - 7.0f, y - 3.5f }, { twig.x + 1.0f, twig.y - 2.0f } };
+    for (int k = 0; k < 2; k++) {
+        DrawEllipseV(leaves[k], 5.5f - (float)k, 3.5f - 0.5f * (float)k, VINE_DARK);
+        DrawEllipseV(leaves[k], 4.5f - (float)k, 2.5f - 0.5f * (float)k, LEAF);
+    }
 }
 
 /* 岩壁：一層層不規則的石塊，有些長了青苔。slot 讓每面牆的石塊排法不同 */
