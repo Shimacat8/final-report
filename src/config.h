@@ -6,8 +6,13 @@
 #define LOGIC_WIDTH     960
 #define LOGIC_HEIGHT    540
 #define RENDER_SCALE    2       /* 繪製畫面為 1920×1080 */
-#define WINDOW_WIDTH    1280
+#define RENDER_WIDTH    (LOGIC_WIDTH * RENDER_SCALE)
+#define RENDER_HEIGHT   (LOGIC_HEIGHT * RENDER_SCALE)
+#define WINDOW_WIDTH    1280    /* 視窗的預設大小，可以拖曳調整 */
 #define WINDOW_HEIGHT   720
+#define WINDOW_MIN_WIDTH  480   /* 視窗最小可以縮到多小 */
+#define WINDOW_MIN_HEIGHT 270
+#define FULLSCREEN_KEY  KEY_F11 /* 切換全螢幕 */
 
 /* 時間 */
 #define TICK            (1.0f / 60.0f)  /* 每次邏輯更新的秒數 */

@@ -58,13 +58,36 @@ static const AccessoryInfo ACCESSORIES[ACCESSORY_COUNT] = {
 };
 
 
+/* 畫布：整個畫面先畫在這裡（1920×1080），再縮放到視窗 */
+static RenderTexture2D canvas;
+
 bool render_init(void)
 {
-    SetConfigFlags(FLAG_VSYNC_HINT);
+    SetConfigFlags(FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "Runner");
     if (!IsWindowReady()) return false;
+    SetWindowMinSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT);
     SetTargetFPS(60);
+
+    canvas = LoadRenderTexture(RENDER_WIDTH, RENDER_HEIGHT);
+    if (!IsRenderTextureValid(canvas)) return false;
+    SetTextureFilter(canvas.texture, TEXTURE_FILTER_BILINEAR);  /* 縮小時比較平滑 */
     return true;
+}
+
+void render_toggle_fullscreen(void)
+{
+    /* 真正的全螢幕會改變螢幕解析度、切換時黑屏，無邊框視窗比較順 */
+    ToggleBorderlessWindowed();
+}
+
+/* 畫布放進視窗的位置：等比例放到最大，置中，其餘留黑邊 */
+static Rectangle canvas_in_window(void)
+{
+    float w = (float)GetScreenWidth(), h = (float)GetScreenHeight();
+    float scale = fminf(w / RENDER_WIDTH, h / RENDER_HEIGHT);
+    float cw = RENDER_WIDTH * scale, ch = RENDER_HEIGHT * scale;
+    return (Rectangle){ floorf((w - cw) / 2.0f), floorf((h - ch) / 2.0f), cw, ch };
 }
 
 static void text_center(const char *text, int y, int size, Color color)
@@ -639,6 +662,7 @@ static void draw_help(void)
         { { "DOWN", NULL },  "Duck, or drop fast in the air" },
         { { wall_key, NULL }, "Break a brick wall" },
         { { "P", "ESC" },    "Pause" },
+        { { "F11", NULL },     "Fullscreen on / off" },
     };
     static const char *tips[] = {
         "The distance is your score.",
@@ -705,9 +729,9 @@ static const char *unlock_note(const GameState *g)
 void render_draw(const GameState *g)
 {
     /* 以邏輯座標繪製，再由鏡頭放大到視窗大小 */
-    Camera2D camera = { .zoom = (float)GetScreenWidth() / LOGIC_WIDTH };
+    Camera2D camera = { .zoom = (float)RENDER_SCALE };
 
-    BeginDrawing();
+    BeginTextureMode(canvas);
     ClearBackground(SKY);
     BeginMode2D(camera);
 
@@ -738,10 +762,18 @@ void render_draw(const GameState *g)
     }
 
     EndMode2D();
+    EndTextureMode();
+
+    /* 畫布貼到視窗。RenderTexture 上下顛倒，來源高度用負值翻回來 */
+    BeginDrawing();
+    ClearBackground(BLACK);
+    Rectangle source = { 0.0f, 0.0f, (float)RENDER_WIDTH, -(float)RENDER_HEIGHT };
+    DrawTexturePro(canvas.texture, source, canvas_in_window(), (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
     EndDrawing();
 }
 
 void render_shutdown(void)
 {
+    UnloadRenderTexture(canvas);
     CloseWindow();
 }
