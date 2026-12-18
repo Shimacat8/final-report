@@ -639,6 +639,7 @@ static void draw_help(void)
         { { "DOWN", NULL },  "Duck, or drop fast in the air" },
         { { wall_key, NULL }, "Break a brick wall" },
         { { "P", "ESC" },    "Pause" },
+        { { "M", NULL },     "Mute or unmute sound" },
     };
     static const char *tips[] = {
         "The distance is your score.",
