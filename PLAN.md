@@ -128,7 +128,8 @@ final-report/
 │   └── test_game.c      邏輯測試,不需要 raylib
 ├── tools/
 │   ├── make_music.c     合成背景音樂 music.ogg（不屬於遊戲本身）
-│   └── make_coin.c      合成撿金幣的音效 coin.wav
+│   ├── make_coin.c      合成撿金幣的音效 coin.wav
+│   └── make_jump.c      合成跳躍的音效 jump.wav
 └── assets/
     ├── images/
     ├── sounds/
