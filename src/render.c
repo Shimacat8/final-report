@@ -16,12 +16,19 @@ static const Color ACCENT    = { 221, 107,  32, 255 };
 static const Color GROUND    = { 203, 213, 224, 255 };
 static const Color PLAYER    = {  49, 130, 206, 255 };
 static const Color PLANT     = {  47, 133,  90, 255 };
-static const Color FLYER     = { 197,  48,  48, 255 };
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 static const Color COIN_DEEP  = { 214, 150,  28, 255 };   /* 金幣的內圈與刻痕 */
 static const Color COIN_LIGHT = { 255, 236, 150, 255 };   /* 金幣的反光 */
 static const Color SHIELD    = {  49, 151, 149, 255 };
+static const Color SHIELD_DARK  = {  20,  78,  82, 255 };   /* 護盾的輪廓 */
+static const Color SHIELD_LIGHT = { 150, 220, 210, 255 };
+static const Color MAGNET       = { 214,  52,  52, 255 };
+static const Color MAGNET_DARK  = { 104,  22,  30, 255 };   /* 磁鐵的輪廓 */
+static const Color MAGNET_LIGHT = { 248, 128, 116, 255 };
+static const Color STEEL        = { 226, 232, 238, 255 };   /* 磁鐵兩端 */
+static const Color STEEL_DARK   = { 150, 160, 172, 255 };
+static const Color ITEM_GLOW    = { 255, 250, 214, 255 };   /* 地圖上道具後面的光 */
 
 /* 森林：天空、遠山、樹林、草叢、地面。越遠越淡、越偏藍。
  * 背景整體比遊戲中的障礙、角色淡，前景才看得清楚 */
@@ -250,21 +257,100 @@ static void draw_wall_key(const GameState *g, const Obstacle *o)
     DrawText(name, (int)(key.x + (size - (float)MeasureText(name, 30)) / 2.0f), (int)key.y + 6, 30, ink);
 }
 
-/* 道具圖示：磁鐵是 U 形，護盾是圓形 */
+/* 紅色 U 形磁鐵，兩端是銀色，開口朝右上。座標以圖示中心為原點，大小約 32。 */
+static void draw_magnet(void)
+{
+    const float r = 13.0f, w = 7.5f, cy = 1.0f, leg = -8.0f, tip = -14.0f, o = 2.0f;
+    Vector2 c = { 0.0f, cy };
+
+    rlRotatef(35.0f, 0.0f, 0.0f, 1.0f);
+    /* 輪廓：先畫大一圈的深色 */
+    DrawRing(c, r - w - o, r + o, 0.0f, 180.0f, 24, MAGNET_DARK);
+    for (int side = -1; side <= 1; side += 2) {
+        float lx = side < 0 ? -r : r - w;
+        DrawRectangleRec((Rectangle){ lx - o, tip - o, w + 2.0f * o, cy - tip + o }, MAGNET_DARK);
+    }
+    DrawRing(c, r - w, r, 0.0f, 180.0f, 24, MAGNET);
+    DrawRing(c, r - w + 1.5f, r - w + 3.5f, 90.0f, 170.0f, 12, MAGNET_LIGHT);   /* 反光 */
+    for (int side = -1; side <= 1; side += 2) {
+        float lx = side < 0 ? -r : r - w;
+        DrawRectangleRec((Rectangle){ lx, leg, w, cy - leg + 0.5f }, MAGNET);
+        DrawRectangleRec((Rectangle){ lx, tip, w, leg - tip }, STEEL);
+        DrawRectangleRec((Rectangle){ lx, leg - 1.5f, w, 1.5f }, STEEL_DARK);
+        if (side < 0) {
+            DrawRectangleRec((Rectangle){ lx + 1.5f, leg + 1.0f, 2.0f, cy - leg - 1.0f }, MAGNET_LIGHT);
+            DrawRectangleRec((Rectangle){ lx + 1.5f, tip + 1.0f, 2.0f, leg - tip - 3.5f }, WHITE);
+        }
+    }
+}
+
+/* 盾牌外框上的點，第 0 個是中心，最後一個和第 1 個相同，可直接給 DrawTriangleFan */
+#define SHIELD_POINTS 32
+static void shield_outline(Vector2 *pts, float s)
+{
+    Vector2 half[16];
+    int n = 0;
+    for (int i = 0; i <= 4; i++) {                  /* 上緣：中間略低，兩角翹起 */
+        float u = (float)i / 4.0f;
+        half[n++] = (Vector2){ 12.0f * u, -12.0f - 2.0f * u * u };
+    }
+    for (int i = 0; i <= 10; i++) {                 /* 側邊往下彎到底部尖端 */
+        float t = (float)i / 10.0f, a = 1.0f - t;
+        half[n++] = (Vector2){ 12.0f * a * a + 2.0f * a * t * 12.0f,
+                               0.0f * a * a + 2.0f * a * t * 10.0f + 16.0f * t * t };
+    }
+    pts[0] = (Vector2){ 0.0f, 0.0f };
+    int k = 1;
+    for (int i = 0; i < n; i++) pts[k++] = (Vector2){ half[i].x * s, (half[i].y - 1.0f) * s + 1.0f };
+    for (int i = n - 2; i >= 1; i--) pts[k++] = (Vector2){ -half[i].x * s, (half[i].y - 1.0f) * s + 1.0f };
+    pts[k] = pts[1];
+}
+
+/* 綠色盾牌，中間一片白色葉子 */
+static void draw_shield_badge(void)
+{
+    Vector2 pts[SHIELD_POINTS];
+    shield_outline(pts, 1.17f);
+    DrawTriangleFan(pts, SHIELD_POINTS, SHIELD_DARK);
+    shield_outline(pts, 1.0f);
+    DrawTriangleFan(pts, SHIELD_POINTS, SHIELD);
+    shield_outline(pts, 0.74f);
+    DrawTriangleFan(pts, SHIELD_POINTS, SHIELD_LIGHT);
+    shield_outline(pts, 0.6f);
+    DrawTriangleFan(pts, SHIELD_POINTS, SHIELD);
+
+    /* 葉子：兩條弧線圍起來，加一條葉脈 */
+    Vector2 a = { -4.5f, 7.0f }, b = { 4.5f, -6.0f };
+    Vector2 d = { b.x - a.x, b.y - a.y };
+    Vector2 nrm = { -d.y / 15.8f, d.x / 15.8f };
+    Vector2 leaf[2 + 2 * 9];
+    int k = 0;
+    leaf[k++] = (Vector2){ (a.x + b.x) / 2.0f, (a.y + b.y) / 2.0f };
+    for (int i = 0; i <= 8; i++) {
+        float t = (float)i / 8.0f, bulge = 4.2f * sinf(PI * t);
+        leaf[k++] = (Vector2){ a.x + d.x * t + nrm.x * bulge, a.y + d.y * t + nrm.y * bulge };
+    }
+    for (int i = 7; i >= 0; i--) {
+        float t = (float)i / 8.0f, bulge = 4.2f * sinf(PI * t);
+        leaf[k++] = (Vector2){ a.x + d.x * t - nrm.x * bulge, a.y + d.y * t - nrm.y * bulge };
+    }
+    leaf[k++] = leaf[1];
+    DrawTriangleFan(leaf, k, RAYWHITE);
+    DrawLineEx((Vector2){ a.x - 1.5f, a.y + 2.0f }, b, 1.2f, SHIELD);
+
+    /* 左上的反光 */
+    DrawLineEx((Vector2){ -8.5f, -9.5f }, (Vector2){ -8.5f, 0.0f }, 1.6f, Fade(WHITE, 0.7f));
+}
+
+/* 道具圖示：磁鐵與護盾，(x, y) 是中心 */
 static void draw_item_icon(ItemType type, float x, float y, float scale)
 {
-    if (type == ITEM_MAGNET) {
-        float r = 14.0f * scale, w = 7.0f * scale, leg = 10.0f * scale;
-        DrawRing((Vector2){ x, y }, r - w, r, 0.0f, 180.0f, 16, FLYER);
-        DrawRectangleRec((Rectangle){ x - r, y - leg, w, leg }, FLYER);
-        DrawRectangleRec((Rectangle){ x + r - w, y - leg, w, leg }, FLYER);
-        DrawRectangleRec((Rectangle){ x - r, y - leg - 5.0f * scale, w, 5.0f * scale }, GROUND);
-        DrawRectangleRec((Rectangle){ x + r - w, y - leg - 5.0f * scale, w, 5.0f * scale }, GROUND);
-    } else {
-        DrawCircleV((Vector2){ x, y }, 15.0f * scale, SHIELD);
-        DrawCircleV((Vector2){ x, y }, 10.0f * scale, RAYWHITE);
-        DrawCircleV((Vector2){ x, y }, 6.0f * scale, SHIELD);
-    }
+    rlPushMatrix();
+    rlTranslatef(x, y, 0.0f);
+    rlScalef(scale, scale, 1.0f);
+    if (type == ITEM_MAGNET) draw_magnet();
+    else draw_shield_badge();
+    rlPopMatrix();
 }
 
 /* 中飛行障礙（烏鴉，可蹲可跳）；其餘飛行障礙是低飛的蜜蜂，要跳 */
@@ -918,9 +1004,12 @@ static void draw_world(const GameState *g)
     for (int i = 0; i < MAX_ITEMS; i++) {
         const Item *item = &g->items[i];
         if (!item->active) continue;
-        /* 上下浮動，比較像可以撿的東西 */
+        /* 上下浮動，後面有一圈會呼吸的光，比較像可以撿的東西 */
         float bob = sinf(g->distance / 40.0f) * 3.0f;
-        draw_item_icon(item->type, item->x, item->y + bob, 1.0f);
+        float pulse = 0.5f + 0.5f * sinf(g->distance / 25.0f);
+        Vector2 at = { item->x, item->y + bob };
+        DrawCircleV(at, 21.0f + 2.0f * pulse, Fade(ITEM_GLOW, 0.4f + 0.2f * pulse));
+        draw_item_icon(item->type, at.x, at.y, 1.0f);
     }
 
     Box p = game_player_box(g);
@@ -932,8 +1021,13 @@ static void draw_world(const GameState *g)
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
     if (g->shield_ready) {
-        DrawCircleV(center, 36.0f, Fade(SHIELD, 0.2f));
-        DrawRing(center, 33.0f, 36.0f, 0.0f, 360.0f, 32, SHIELD);
+        /* 護盾泡泡：淡色填滿、深色外框、左上一道反光，邊緣微微閃動 */
+        float shimmer = 0.5f + 0.5f * sinf(g->distance / 20.0f);
+        DrawCircleV(center, 36.0f, Fade(SHIELD_LIGHT, 0.22f));
+        DrawRing(center, 32.5f, 36.5f, 0.0f, 360.0f, 48, Fade(SHIELD, 0.75f + 0.25f * shimmer));
+        DrawRing(center, 36.5f, 38.0f, 0.0f, 360.0f, 48, SHIELD_DARK);
+        DrawRing(center, 26.0f, 29.0f, 200.0f, 250.0f, 12, Fade(WHITE, 0.8f));
+        DrawCircleV((Vector2){ center.x - 12.0f, center.y - 25.0f }, 1.8f, Fade(WHITE, 0.8f));
     }
 }
 
@@ -967,7 +1061,7 @@ static void draw_hud(const GameState *g)
     if (g->magnet_time > 0.0f) {
         draw_item_icon(ITEM_MAGNET, (float)x, 78.0f, 0.8f);
         DrawRectangle(x + 20, 72, 80, 10, GROUND);
-        DrawRectangle(x + 20, 72, (int)(80.0f * g->magnet_time / MAGNET_SECONDS), 10, FLYER);
+        DrawRectangle(x + 20, 72, (int)(80.0f * g->magnet_time / MAGNET_SECONDS), 10, MAGNET);
         x += 120;
     }
     if (g->shield_ready) draw_item_icon(ITEM_SHIELD, (float)x, 76.0f, 0.8f);
