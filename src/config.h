@@ -78,6 +78,7 @@
 #define TRAP_THRUST_SECONDS     0.15f   /* 刺出動畫的長度 */
 #define TRAP_COINS              7       /* 預告用的金幣數，連續出現時會依長度增加 */
 #define TRAP_COIN_SECONDS       0.08f   /* 相鄰金幣相隔幾秒的路程 */
+#define TRAP_ABOVE_SPACED_CHANCE 0.4f   /* 從上方刺出時，直接連三個空隙型的機率；加上隨機抽到的，約占陷阱的 1/4 */
 
 /* 牆壁：從畫面頂端到地面，跳不過也蹲不過，出現在畫面上後按 WALL_KEY 就能破牆。
  * 只在一般地面出現，不計入三類障礙的比例。 */
