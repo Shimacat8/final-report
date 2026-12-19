@@ -376,8 +376,10 @@ static Run add_obstacle_run(GameState *g, const Obstacle *o, float speed, float 
     Run run = { .w = o->w, .step = 0.0f, .count = 1 };
 
     if (o->type == OBSTACLE_HANGING || o->type == OBSTACLE_TRAP_ABOVE) {
-        run.count = rng_range(g, 1, DUCK_RUN_MAX);
-        run.spaced = allow_coins && rng_float(g) < DUCK_RUN_SPACED_CHANCE;
+        /* 從上方刺出的陷阱較常直接是最長的空隙型，站起來吃金幣 */
+        bool long_spaced = o->type == OBSTACLE_TRAP_ABOVE && allow_coins && rng_float(g) < TRAP_ABOVE_SPACED_CHANCE;
+        run.count = long_spaced ? DUCK_RUN_MAX : rng_range(g, 1, DUCK_RUN_MAX);
+        run.spaced = long_spaced || (allow_coins && rng_float(g) < DUCK_RUN_SPACED_CHANCE);
         run.step = o->w + (run.spaced ? PLAYER_STAND_W + speed * DUCK_RUN_STAND_SECONDS
                                       : speed * DUCK_RUN_TIGHT_SECONDS);
         while (run.count > 1 && run.step * (float)(run.count - 1) + o->w > max_w) run.count--;
