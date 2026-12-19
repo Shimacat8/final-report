@@ -34,7 +34,7 @@
 /* 速度與分數 */
 #define SPEED_START         360.0f
 #define SPEED_GAIN          6.0f    /* 每秒增加 */
-#define SPEED_MAX           900.0f
+#define SPEED_MAX           1100.0f /* 約 123 秒、2250 公尺達到 */
 #define PX_PER_METER        40.0f
 #define MILESTONE_METERS    100
 #define RESTART_DELAY       0.3f    /* 結束後多久才接受按鍵，提示文字也在此時出現 */
@@ -125,13 +125,13 @@
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 #define SHIELD_POP_SECONDS      0.32f   /* 撿到護盾後泡泡彈入的動畫時間 */
 
-/* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖（暫定） */
-#define UNLOCK_METERS_B         500
-#define UNLOCK_METERS_C         1000
+/* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖 */
+#define UNLOCK_METERS_B         800
+#define UNLOCK_METERS_C         1500
 #define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖角色、買下配件時遮罩淡出的秒數 */
 
 /* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
-#define SKILL_ENERGY_METERS     1000    /* 跑多遠能量集滿，技能期間不累積 */
+#define SKILL_ENERGY_METERS     600     /* 跑多遠能量集滿，技能期間不累積 */
 #define SKILL_B_SECONDS         5.0f    /* B：畫面上的障礙變成金幣 */
 #define SKILL_C_SECONDS         3.0f    /* C：無敵衝刺 */
 #define DASH_SPEED_SCALE        2.0f    /* 衝刺時畫面捲動是平常的幾倍 */
@@ -146,10 +146,10 @@
 #define KNOCK_GRAVITY           1800.0f
 #define KNOCK_SPIN              540.0f  /* 旋轉速度，度/s */
 
-/* 造型商店：頭帶的價格，金幣（暫定）。自動玩家用 A 每分鐘約 270 枚，用 B 約 380 枚 */
-#define PRICE_BAND_RED          100
-#define PRICE_BAND_YELLOW       300
-#define PRICE_BAND_PURPLE       600
-#define PRICE_BAND_BLACK        1000
+/* 造型商店：頭帶的價格，金幣。不存檔，模擬的生手連續玩約 6、7 分鐘買得齊 */
+#define PRICE_BAND_RED          50
+#define PRICE_BAND_YELLOW       100
+#define PRICE_BAND_PURPLE       200
+#define PRICE_BAND_BLACK        400
 
 #endif

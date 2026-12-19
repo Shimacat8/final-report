@@ -498,7 +498,7 @@ static void test_wall(void)
             if (game_wall_armed(&g, &g.obstacles[0])) window += TICK;
         }
         float on_screen = (LOGIC_WIDTH - (PLAYER_X + PLAYER_STAND_W)) / speed;
-        CHECK(window > 0.85f && window > on_screen - 0.05f);   /* 一出現就能按 */
+        CHECK(window > 0.7f && window > on_screen - 0.05f);    /* 一出現就能按，最高速約 0.72 秒 */
     }
 
     static const GameInput actions[] = { { .jump_pressed = true }, { .duck_held = true } };
@@ -637,7 +637,8 @@ static void test_score_and_speed(void)
     clear_world(&g);
     int milestones = 0;
     float last = g.speed;
-    for (int i = 0; i < 60 * 120; i++) {
+    int ticks = (int)((SPEED_MAX - SPEED_START) / SPEED_GAIN / TICK) + 60;      /* 到最高速再多跑 1 秒 */
+    for (int i = 0; i < ticks; i++) {
         step(&g, NONE);
         if (game_take_events(&g) & EVENT_MILESTONE) milestones++;
         if (g.speed < last || g.speed > SPEED_MAX) CHECK(!"speed out of range");
@@ -1764,10 +1765,14 @@ static void test_bot_with_skills(void)
 
     for (CharacterId who = CHARACTER_B; who <= CHARACTER_C; who++) {
         int deaths = 0, casts = 0, shield_hits = 0, coins = 0, ticks = 0, meters = 0;
+        float charged = 0.0f;       /* 技能沒發動時跑的距離，px；技能期間不累積能量 */
         for (uint32_t seed = 1; seed <= 40; seed++) {
             GameState g = skill_run(seed, who);
             for (int i = 0; i < 60 * 180 && g.phase == PHASE_PLAYING; i++) {
+                bool active = game_skill_active(&g);
+                float before = g.distance;
                 step(&g, bot(&g, (Route)(seed % ROUTE_COUNT)));
+                if (!active) charged += g.distance - before;
                 ticks++;
                 unsigned events = game_take_events(&g);
                 if (events & EVENT_SKILL) casts++;
@@ -1783,7 +1788,7 @@ static void test_bot_with_skills(void)
         }
         CHECK(deaths == 0);
         CHECK(shield_hits == 0);
-        CHECK(casts >= meters / SKILL_ENERGY_METERS * 3 / 4);
+        CHECK(casts >= (int)(charged / (SKILL_ENERGY_METERS * PX_PER_METER)) - 40);    /* 每局最後一段沒集滿 */
         printf("bot with %s: 40 runs of 180 s, %d deaths, %d skills, %.0f m per run, %.0f coins per minute\n",
                names[who], deaths, casts, (float)meters / 40.0f, (float)coins / ((float)ticks * TICK / 60.0f));
     }
