@@ -882,14 +882,93 @@ static void draw_obstacle_shape(const GameState *g, const Obstacle *o, int slot,
     }
 }
 
-/* 被 C 撞飛的障礙：整組繞中心旋轉 */
+/* 撞飛後經過的秒數。角度從 0 開始以 spin 等速增加，所以不用另外存 */
+static float knock_time(const Obstacle *o)
+{
+    return o->spin != 0.0f ? o->angle / o->spin : 0.0f;
+}
+
+/* 撞飛後 t 秒時障礙的中心。邏輯是 x 等速、y 受重力的拋物線，從現在的位置與速度往回推 */
+static Vector2 knock_center(const Obstacle *o, float now, float t)
+{
+    float back = now - t;
+    float vy0 = o->vy - KNOCK_GRAVITY * now;        /* 撞到時的初速 */
+    float x = o->x - o->vx * back;
+    float y = o->y - (vy0 * now + 0.5f * KNOCK_GRAVITY * now * now) + vy0 * t + 0.5f * KNOCK_GRAVITY * t * t;
+    return (Vector2){ x + o->w / 2.0f, y + o->h / 2.0f };
+}
+
+/* 撞到的瞬間：防護罩上爆出一個桃紅色的星形、一圈擴散的光環和往右上噴的火花。
+ * 跟著防護罩固定在畫面上，不隨地面捲動 */
+static void draw_knock_hit(const Obstacle *o, int slot, float t, Color body)
+{
+    const float life = 0.26f;
+    if (t >= life) return;
+    float k = t / life, fade = 1.0f - k;
+    Vector2 start = knock_center(o, t, 0.0f);
+    float middle = GROUND_Y / 2.0f;
+    float top = start.y - o->h / 2.0f, bottom = start.y + o->h / 2.0f;
+    float hy = middle < top ? top : middle > bottom ? bottom : middle;   /* 撞到的那一點，最靠近防護罩中間 */
+    Vector2 hit = { fminf(start.x - o->w / 2.0f, game_dash_shield_x(hy)), hy };
+
+    /* 光環 */
+    DrawRing(hit, 10.0f + 40.0f * k, 14.0f + 42.0f * k, 0.0f, 360.0f, 32, Fade(body, 0.7f * fade));
+
+    /* 星形：10 個尖角，外層桃紅、內層白色，越來越大並淡出 */
+    enum { TIPS = 10 };
+    Vector2 star[2 * TIPS + 2], core[2 * TIPS + 2];
+    float spin = 360.0f * hash01((unsigned)slot * 31u + 5u);
+    float size = 24.0f + 22.0f * sqrtf(k);
+    star[0] = core[0] = hit;
+    for (int i = 0; i <= 2 * TIPS; i++) {
+        float a = (spin - 180.0f * (float)i / (float)TIPS) * DEG2RAD;   /* 逆時針，raylib 才畫得出來 */
+        float jag = 0.8f + 0.4f * hash01((unsigned)slot * 31u + (unsigned)(i % (2 * TIPS)));
+        float r = (i % 2 == 0 ? size * jag : size * 0.55f);
+        star[i + 1] = (Vector2){ hit.x + cosf(a) * r, hit.y + sinf(a) * r };
+        core[i + 1] = (Vector2){ hit.x + cosf(a) * r * 0.55f, hit.y + sinf(a) * r * 0.55f };
+    }
+    DrawTriangleFan(star, 2 * TIPS + 2, Fade(body, fade));
+    DrawTriangleFan(core, 2 * TIPS + 2, Fade(RAYWHITE, fade));
+    if (k < 0.4f) DrawCircleV(hit, size * 0.35f, Fade(COIN_LIGHT, 1.0f - k / 0.4f));   /* 剛撞到時中間最亮 */
+
+    /* 火花：細長的線，往右上噴出再落下 */
+    for (int i = 0; i < 7; i++) {
+        unsigned n = (unsigned)slot * 97u + (unsigned)i * 7u;
+        float a = (-80.0f + 110.0f * hash01(n)) * DEG2RAD;
+        float speed = 260.0f + 260.0f * hash01(n + 1);
+        Vector2 v = { cosf(a) * speed, sinf(a) * speed + 900.0f * t };
+        Vector2 p = { hit.x + cosf(a) * speed * t, hit.y + sinf(a) * speed * t + 450.0f * t * t };
+        Vector2 tail = { p.x - v.x * 0.05f, p.y - v.y * 0.05f };
+        DrawLineEx(tail, p, 3.0f * fade + 1.0f, Fade(i % 3 == 0 ? body : COIN_LIGHT, fade));
+    }
+}
+
+/* 被 C 撞飛的障礙：後面拖著一道淡淡的白色軌跡，整組繞中心旋轉 */
 static void draw_knocked(const GameState *g, const Obstacle *o, int slot)
 {
+    float now = knock_time(o);
+    Color body = CHARACTERS[CHARACTER_C].color;
+
+    /* 軌跡：沿著飛過的拋物線往回取點，越舊越細越淡 */
+    enum { STEPS = 8 };
+    const float span = 0.12f;
+    float width = fminf(fminf(o->w, o->h), 40.0f) * 0.7f;
+    for (int i = 0; i < STEPS; i++) {
+        float t0 = now - span * (float)(i + 1) / STEPS, t1 = now - span * (float)i / STEPS;
+        if (t1 <= 0.0f) break;
+        if (t0 < 0.0f) t0 = 0.0f;
+        float k = (float)i / STEPS;
+        DrawLineEx(knock_center(o, now, t0), knock_center(o, now, t1), width * (1.0f - k) + 1.0f,
+                   Fade(RAYWHITE, 0.55f * (1.0f - k)));
+    }
+
     rlPushMatrix();
     rlTranslatef(o->x + o->w / 2.0f, o->y + o->h / 2.0f, 0.0f);
     rlRotatef(o->angle, 0.0f, 0.0f, 1.0f);
     draw_obstacle_shape(g, o, slot, -o->w / 2.0f, -o->h / 2.0f);
     rlPopMatrix();
+
+    draw_knock_hit(o, slot, now, body);
 }
 
 /* 上層道路：木棧道。木板的接縫只畫畫面裡的部分 */
