@@ -61,6 +61,7 @@ static void start_run(GameState *g)
     g->magnet_time = 0.0f;
     g->magnet_trail = 0.0f;
     g->shield_ready = false;
+    g->shield_time = 0.0f;
     g->invincible_time = 0.0f;
     g->skill_energy = 0.0f;
     g->skill_time = 0.0f;
@@ -222,7 +223,10 @@ static void collect_items(GameState *g)
         item->active = false;
         g->events |= EVENT_ITEM;
         if (item->type == ITEM_MAGNET) g->magnet_time = MAGNET_SECONDS;    /* 重新計時 */
-        else g->shield_ready = true;                                        /* 最多一層 */
+        else if (!g->shield_ready) {
+            g->shield_ready = true;                                         /* 最多一層 */
+            g->shield_time = SHIELD_POP_SECONDS;
+        }
     }
 }
 
@@ -897,6 +901,10 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
 
     g->player.jump_time = fminf(g->player.jump_time + dt, PLAYER_ANIM_IDLE);
     g->player.land_time = fminf(g->player.land_time + dt, PLAYER_ANIM_IDLE);
+    if (g->shield_time > 0.0f) {
+        g->shield_time -= dt;
+        if (g->shield_time < 0.0f) g->shield_time = 0.0f;
+    }
 
     /* 衝刺期間不能操作，按鍵都不理會 */
     if (game_dashing(g)) update_dash(g, dt);
@@ -932,6 +940,7 @@ static void update_playing(GameState *g, const GameInput *in, float dt)
     } else if (!game_skill_active(g) && hits_obstacle(g)) {
         if (g->shield_ready) {          /* 護盾擋下，接著短暫無敵，才能離開障礙 */
             g->shield_ready = false;
+            g->shield_time = 0.0f;
             g->invincible_time = SHIELD_INVINCIBLE;
             g->events |= EVENT_SHIELD;
         } else {

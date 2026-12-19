@@ -82,6 +82,7 @@ static void test_new_run_resets_items(void)
     g.items[0] = (Item){ .active = true, .type = ITEM_SHIELD, .x = 500.0f, .y = 400.0f };
     g.magnet_time = 3.0f;
     g.shield_ready = true;
+    g.shield_time = 0.5f;
     g.skill_energy = 1.0f;
     g.skill_time = 2.0f;
     g.next_item_distance = 1.0f;
@@ -89,7 +90,8 @@ static void test_new_run_resets_items(void)
     step(&g, CONFIRM);
     CHECK(g.phase == PHASE_PLAYING);
     for (int i = 0; i < MAX_ITEMS; i++) CHECK(!g.items[i].active);
-    CHECK(g.magnet_time == 0.0f && !g.shield_ready && g.skill_energy == 0.0f && g.skill_time == 0.0f);
+    CHECK(g.magnet_time == 0.0f && !g.shield_ready && g.shield_time == 0.0f &&
+          g.skill_energy == 0.0f && g.skill_time == 0.0f);
     CHECK(g.next_item_distance == ITEM_INTERVAL_METERS * PX_PER_METER);
 }
 
@@ -1139,6 +1141,14 @@ static void test_shield(void)
     put_item(&g, 1, ITEM_SHIELD, PLAYER_X + 200.0f);
     while (g.items[0].active) step(&g, NONE);
     CHECK(g.shield_ready);
+    CHECK(g.shield_time > 0.0f && g.shield_time <= SHIELD_POP_SECONDS);
+    float pop_time = g.shield_time;
+    step(&g, PAUSE);
+    CHECK(g.phase == PHASE_PAUSED && g.shield_time == pop_time);
+    step(&g, PAUSE);
+    CHECK(g.phase == PHASE_PLAYING && g.shield_time == pop_time);
+    step(&g, NONE);
+    CHECK(g.shield_time < pop_time);
     while (g.items[1].active) step(&g, NONE);
     CHECK(g.shield_ready);                      /* 第二個沒有效果 */
 
@@ -1149,6 +1159,7 @@ static void test_shield(void)
     steps(&g, NONE, 30);
     CHECK(g.phase == PHASE_PLAYING);
     CHECK(!g.shield_ready);
+    CHECK(g.shield_time == 0.0f);
     CHECK(game_take_events(&g) & EVENT_SHIELD);
     steps(&g, NONE, 60);
     CHECK(g.phase == PHASE_PLAYING && g.invincible_time == 0.0f);
