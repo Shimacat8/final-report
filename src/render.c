@@ -564,6 +564,12 @@ static void draw_shatter(const Obstacle *o, int slot)
     }
 }
 
+/* 技能快結束時閃爍提醒：最後 0.6 秒每 1/12 秒變淡一次 */
+static float skill_blink(const GameState *g)
+{
+    return g->skill_time < 0.6f && (int)(g->skill_time * 12.0f) % 2 == 0 ? 0.45f : 1.0f;
+}
+
 /* 三角形不管頂點順序都畫得出來：raylib 只畫逆時針的那一面，兩種順序各畫一次，只會留下一個 */
 static void draw_triangle_any(Vector2 a, Vector2 b, Vector2 c, Color color)
 {
@@ -623,7 +629,7 @@ static void draw_dash_shield(const GameState *g, Color body)
     float open = fminf(elapsed / 0.18f, 1.0f);
     open = 1.0f - (1.0f - open) * (1.0f - open);   /* 一開始快、最後慢 */
     float r = reach * (0.3f + 0.7f * open);
-    float blink = g->skill_time < 0.6f && (int)(g->skill_time * 12.0f) % 2 == 0 ? 0.45f : 1.0f;
+    float blink = skill_blink(g);
 
     /* 力場：裡面幾乎透明，越靠近邊緣越濃 */
     draw_arc_band(r * 0.45f, r * 0.8f, body, 0.0f, 0.10f * blink);
@@ -661,16 +667,83 @@ static void draw_dash_shield(const GameState *g, Color body)
     }
 }
 
-/* 技能特效。B：角色周圍發光；C：防護罩、殘影與速度線 */
+/* B 的光圈裡繞著腰轉的三枚小金幣。front 為 true 時只畫轉到前半圈的，蓋在角色上面 */
+static void draw_coin_orbit(const GameState *g, Box p, bool front)
+{
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    for (int i = 0; i < 3; i++) {
+        float a = g->phase_time * 3.2f + 2.0944f * (float)i;
+        float depth = sinf(a);                      /* 正的在前面，負的在後面 */
+        if ((depth > 0.0f) != front) continue;
+        float scale = 0.55f + 0.12f * depth;
+        rlPushMatrix();
+        rlTranslatef(center.x + 46.0f * cosf(a), center.y + 6.0f + 14.0f * depth, 0.0f);
+        rlScalef(scale, scale, 1.0f);
+        draw_coin(0.0f, 0.0f, a * 2.0f, 0.0f);
+        rlPopMatrix();
+    }
+}
+
+/* B 的光圈（角色後面的部分）：發動的瞬間一圈金色的波紋掃過整個畫面，障礙同時炸開；
+ * 之後角色周圍是一團金色的光、內側綠色的圈、外側轉動的金色虛線圈，金色的四角星往上飄 */
+static void draw_coin_aura(const GameState *g, Box p, Color body)
+{
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    float elapsed = SKILL_B_SECONDS - g->skill_time, t = g->phase_time;
+    float blink = skill_blink(g);
+
+    /* 發動的波紋：一開始快、之後慢，擴散到整個畫面 */
+    const float wave_time = 0.5f;
+    if (elapsed < wave_time) {
+        float k = elapsed / wave_time, ease = 1.0f - (1.0f - k) * (1.0f - k);
+        float r = 30.0f + 1050.0f * ease;
+        DrawRing(center, r - 14.0f, r, 0.0f, 360.0f, 96, Fade(COIN_LIGHT, 0.55f * (1.0f - k)));
+        DrawRing(center, r - 4.0f, r, 0.0f, 360.0f, 96, Fade(COIN, 0.9f * (1.0f - k)));
+        if (k < 0.4f) DrawCircleV(center, 40.0f + 40.0f * k, Fade(RAYWHITE, 0.7f * (1.0f - k / 0.4f)));
+    }
+
+    /* 金色的光：一層層疊上去，中間最亮，會呼吸 */
+    float breathe = 1.0f + 0.06f * sinf(t * 6.0f);
+    for (int i = 0; i < 10; i++) {
+        float r = (34.0f + 3.6f * (float)i) * breathe;
+        DrawCircleV(center, r, Fade(COIN_LIGHT, 0.055f * blink));
+    }
+
+    /* 內側綠色的細圈，外側轉動的金色虛線圈 */
+    DrawRing(center, 39.0f * breathe, 41.5f * breathe, 0.0f, 360.0f, 48, Fade(body, 0.6f * blink));
+    float spin = t * 90.0f;
+    for (int i = 0; i < 10; i++) {
+        float a0 = spin + 36.0f * (float)i;
+        DrawRing(center, 47.0f, 50.0f, a0, a0 + 22.0f, 8, Fade(COIN, 0.9f * blink));
+    }
+    /* 虛線圈上反方向轉的四顆小星 */
+    for (int i = 0; i < 4; i++) {
+        float a = (-spin * 1.5f + 90.0f * (float)i) * DEG2RAD;
+        draw_sparkle((Vector2){ center.x + 48.5f * cosf(a), center.y + 48.5f * sinf(a) }, 3.0f, Fade(RAYWHITE, blink));
+    }
+
+    /* 往上飄的四角星，每顆的週期錯開 */
+    for (int i = 0; i < 7; i++) {
+        unsigned n = 5101u + (unsigned)i * 7u;
+        float s = fmodf(t * 0.9f + (float)i / 7.0f, 1.0f);
+        Vector2 at = { center.x + (hash01(n) - 0.5f) * 80.0f + 6.0f * sinf(t * 4.0f + (float)i),
+                       center.y + 30.0f - 90.0f * s };
+        float size = (2.5f + 2.0f * hash01(n + 1)) * sinf(PI * s);
+        draw_sparkle(at, size * 1.5f, Fade(COIN_LIGHT, 0.8f * blink));
+        draw_sparkle(at, size, Fade(COIN, blink));
+    }
+
+    draw_coin_orbit(g, p, false);
+}
+
+/* 技能特效（角色後面的部分）。B：金色光圈；C：防護罩、尾巴、殘影與速度線 */
 static void draw_skill_effect(const GameState *g, Box p, Color body)
 {
     if (!game_skill_active(g)) return;
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
 
     if (!game_dashing(g)) {
-        float pulse = 44.0f + 4.0f * sinf(g->phase_time * 12.0f);
-        DrawCircleV(center, pulse, Fade(body, 0.18f));
-        DrawRing(center, pulse - 3.0f, pulse, 0.0f, 360.0f, 32, Fade(body, 0.6f));
+        draw_coin_aura(g, p, body);
         return;
     }
 
@@ -1336,6 +1409,7 @@ static void draw_world(const GameState *g)
     draw_dust(g);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     draw_player_block(g, p, body);
+    if (game_skill_active(g) && !game_dashing(g)) draw_coin_orbit(g, p, true);   /* B 的金幣轉到前面 */
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
     if (g->shield_ready) {
