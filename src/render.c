@@ -214,7 +214,50 @@ static void draw_field_coin(const GameState *g, const Coin *c)
     float turn = g->distance / 90.0f + world_x * 0.02f;
     float front = cosf(turn);
     float glint = front > 0.92f ? (front - 0.92f) / 0.08f : 0.0f;
+    if (c->pulled) {
+        Box player = game_player_box(g);
+        Vector2 target = { player.x + player.w / 2.0f, player.y + player.h / 2.0f };
+        Vector2 away = { c->x - target.x, c->y - target.y };
+        float distance = sqrtf(away.x * away.x + away.y * away.y);
+        if (distance > 0.01f) {
+            away.x /= distance;
+            away.y /= distance;
+            Vector2 start = { c->x + away.x * 4.0f, c->y + away.y * 4.0f };
+            Vector2 end = { c->x + away.x * 17.0f, c->y + away.y * 17.0f };
+            DrawLineEx(start, end, 2.0f, Fade(COIN_LIGHT, 0.7f));
+            DrawLineEx((Vector2){ start.x + away.y * 2.0f, start.y - away.x * 2.0f },
+                       (Vector2){ end.x + away.y * 2.0f, end.y - away.x * 2.0f },
+                       1.0f, Fade(WHITE, 0.5f));
+        }
+    }
     draw_coin(c->x, c->y, turn, glint);
+}
+
+static void draw_magnet_field(const GameState *g, Box p)
+{
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    float t = g->phase_time;
+    float pulse = 0.5f + 0.5f * sinf(t * 7.0f);
+    float alpha = g->magnet_time < 1.0f && (int)(t * 8.0f) % 2 == 0 ? 0.25f : 1.0f;
+
+    for (int i = 0; i < 2; i++) {
+        float wave = fmodf(t * 1.5f + (float)i * 0.5f, 1.0f);
+        float radius = 44.0f + (1.0f - wave) * 17.0f;
+        Color wave_color = i == 0 ? MAGNET_LIGHT : STEEL;
+        DrawRing(center, radius, radius + 1.5f, 112.0f, 248.0f, 24,
+                 Fade(wave_color, (0.12f + 0.15f * wave) * alpha));
+    }
+
+    for (int i = 0; i < 3; i++) {
+        float angle = (132.0f + 46.0f * (float)i + t * 70.0f) * DEG2RAD;
+        float outer = 54.0f + 3.0f * sinf(t * 5.0f + (float)i);
+        Vector2 spark = { center.x + cosf(angle) * outer, center.y + sinf(angle) * outer };
+        Vector2 inner = { center.x + cosf(angle) * (outer - 9.0f),
+                          center.y + sinf(angle) * (outer - 9.0f) };
+        Color spark_color = i % 2 == 0 ? MAGNET_LIGHT : STEEL;
+        DrawLineEx(spark, inner, 1.5f, Fade(spark_color, (0.45f + 0.25f * pulse) * alpha));
+        DrawCircleV(spark, 1.8f, Fade(spark_color, (0.55f + 0.3f * pulse) * alpha));
+    }
 }
 
 static void draw_wallet(const GameState *g)
@@ -1406,6 +1449,7 @@ static void draw_world(const GameState *g)
     Box p = game_player_box(g);
     Color body = CHARACTERS[g->progress.character_selected].color;
     draw_skill_effect(g, p, body);
+    if (g->magnet_time > 0.0f) draw_magnet_field(g, p);
     draw_dust(g);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     draw_player_block(g, p, body);
@@ -1452,8 +1496,16 @@ static void draw_hud(const GameState *g)
     int x = 34;
     if (g->magnet_time > 0.0f) {
         draw_item_icon(ITEM_MAGNET, (float)x, 78.0f, 0.8f);
-        DrawRectangle(x + 20, 72, 80, 10, GROUND);
-        DrawRectangle(x + 20, 72, (int)(80.0f * g->magnet_time / MAGNET_SECONDS), 10, MAGNET);
+        float remaining = fmaxf(0.0f, fminf(g->magnet_time / MAGNET_SECONDS, 1.0f));
+        bool blink = g->magnet_time < 1.0f && (int)(g->phase_time * 8.0f) % 2 == 0;
+        Rectangle bar = { (float)x + 20.0f, 72.0f, 80.0f, 10.0f };
+        DrawRectangleRounded(bar, roundness(bar, 5.0f), 8, GROUND);
+        Rectangle fill = { bar.x, bar.y, bar.width * remaining, bar.height };
+        if (remaining > 0.0f) {
+            DrawRectangleRounded(fill, roundness(fill, 5.0f), 8,
+                                 blink ? Fade(MAGNET, 0.3f) : MAGNET);
+        }
+        DrawRectangleRoundedLinesEx(bar, roundness(bar, 5.0f), 8, 1.5f, MAGNET_DARK);
         x += 120;
     }
     if (g->shield_ready) draw_item_icon(ITEM_SHIELD, (float)x, 76.0f, 0.8f);
