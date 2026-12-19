@@ -240,23 +240,34 @@ static void draw_magnet_field(const GameState *g, Box p)
     float pulse = 0.5f + 0.5f * sinf(t * 7.0f);
     float alpha = g->magnet_time < 1.0f && (int)(t * 8.0f) % 2 == 0 ? 0.25f : 1.0f;
 
-    for (int i = 0; i < 2; i++) {
-        float wave = fmodf(t * 1.5f + (float)i * 0.5f, 1.0f);
-        float radius = 44.0f + (1.0f - wave) * 17.0f;
-        Color wave_color = i == 0 ? MAGNET_LIGHT : STEEL;
-        DrawRing(center, radius, radius + 1.5f, 112.0f, 248.0f, 24,
-                 Fade(wave_color, (0.12f + 0.15f * wave) * alpha));
+    /* 磁力波：紅、銀交錯的短弧圍著角色轉，同時從外往內收；深紅色的外緣讓弧在草地和樹林前面也看得清楚。
+     * 三道平均分在一圈上，剛出現和快碰到角色時淡，中間最濃 */
+    float turn = t * 120.0f;                            /* 整圈轉動的角度，度 */
+    for (int i = 0; i < 3; i++) {
+        float wave = fmodf(t * 1.5f + (float)i / 3.0f, 1.0f);
+        float radius = 44.0f + (1.0f - wave) * 30.0f;
+        float strength = sinf(PI * wave) * alpha;
+        float spread = 30.0f + 8.0f * (1.0f - wave);       /* 外面的弧比較長 */
+        float mid = turn + 120.0f * (float)i;
+        Color wave_color = i % 2 == 0 ? MAGNET_LIGHT : STEEL;
+        DrawRing(center, radius - 1.0f, radius + 4.0f, mid - spread, mid + spread, 16,
+                 Fade(MAGNET_DARK, 0.55f * strength));
+        DrawRing(center, radius, radius + 3.0f, mid - spread, mid + spread, 16,
+                 Fade(wave_color, 0.9f * strength));
     }
 
-    for (int i = 0; i < 3; i++) {
-        float angle = (132.0f + 46.0f * (float)i + t * 70.0f) * DEG2RAD;
-        float outer = 54.0f + 3.0f * sinf(t * 5.0f + (float)i);
+    /* 火花：跟著磁力波一起繞圈，落在兩道弧之間，細線的外端有一顆亮點 */
+    for (int i = 0; i < 4; i++) {
+        float angle = (turn + 60.0f + 90.0f * (float)i + 15.0f * sinf(t * 3.0f + (float)i)) * DEG2RAD;
+        float outer = 58.0f + 5.0f * sinf(t * 5.0f + (float)i);
         Vector2 spark = { center.x + cosf(angle) * outer, center.y + sinf(angle) * outer };
-        Vector2 inner = { center.x + cosf(angle) * (outer - 9.0f),
-                          center.y + sinf(angle) * (outer - 9.0f) };
+        Vector2 inner = { center.x + cosf(angle) * (outer - 13.0f),
+                          center.y + sinf(angle) * (outer - 13.0f) };
         Color spark_color = i % 2 == 0 ? MAGNET_LIGHT : STEEL;
-        DrawLineEx(spark, inner, 1.5f, Fade(spark_color, (0.45f + 0.25f * pulse) * alpha));
-        DrawCircleV(spark, 1.8f, Fade(spark_color, (0.55f + 0.3f * pulse) * alpha));
+        DrawLineEx(spark, inner, 3.5f, Fade(MAGNET_DARK, (0.35f + 0.2f * pulse) * alpha));
+        DrawLineEx(spark, inner, 2.0f, Fade(spark_color, (0.75f + 0.25f * pulse) * alpha));
+        DrawCircleV(spark, 3.0f, Fade(MAGNET_DARK, 0.5f * alpha));
+        DrawCircleV(spark, 2.2f, Fade(i % 2 == 0 ? WHITE : spark_color, (0.8f + 0.2f * pulse) * alpha));
     }
 }
 
