@@ -123,6 +123,7 @@
 #define MAGNET_RANGE            400.0f  /* 金幣進入玩家前方這個距離內才飛過來，px */
 #define MAGNET_PULL_SPEED       900.0f  /* 金幣飛向玩家的速度，px/s */
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
+#define SHIELD_POP_SECONDS      0.32f   /* 撿到護盾後泡泡彈入的動畫時間 */
 
 /* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖（暫定） */
 #define UNLOCK_METERS_B         500

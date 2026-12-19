@@ -163,6 +163,7 @@ typedef struct {
     float     magnet_time;      /* 磁鐵剩餘秒數，0 表示沒有 */
     float     magnet_trail;     /* 磁鐵期間地面鋪金幣：再前進多少 px 放下一枚 */
     bool      shield_ready;     /* 身上有護盾 */
+    float     shield_time;      /* 撿到護盾後泡泡彈入動畫的剩餘秒數 */
     float     invincible_time;  /* 剩餘無敵秒數 */
 
     float     skill_energy;     /* 0 到 1，集滿就自動發動技能。角色 A 一直是 0 */

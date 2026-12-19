@@ -394,6 +394,55 @@ static void draw_item_icon(ItemType type, float x, float y, float scale)
     rlPopMatrix();
 }
 
+static void draw_shield_bubble(const GameState *g, Vector2 center)
+{
+    float progress = 1.0f - g->shield_time / SHIELD_POP_SECONDS;
+    progress = fmaxf(0.0f, fminf(progress, 1.0f));
+    float ease = 1.0f - powf(1.0f - progress, 3.0f);
+    float scale = 0.16f + 0.84f * ease + 0.16f * sinf(PI * progress);
+    float radius = 36.0f * scale;
+    float shimmer = 0.5f + 0.5f * sinf(g->distance / 20.0f);
+    float angle = fmodf(g->distance * 0.8f, 360.0f);
+
+    DrawCircleV(center, radius - 2.0f, Fade(SHIELD_LIGHT, 0.14f));
+    DrawRing(center, radius - 3.5f, radius + 0.5f, 0.0f, 360.0f, 48,
+             Fade(SHIELD, 0.75f + 0.25f * shimmer));
+    DrawRing(center, radius + 0.5f, radius + 2.0f, 0.0f, 360.0f, 48, SHIELD_DARK);
+    DrawRing(center, radius - 6.0f, radius - 4.5f, angle, angle + 42.0f, 12,
+             Fade(WHITE, 0.8f));
+    DrawRing(center, radius - 6.0f, radius - 4.5f, angle + 180.0f, angle + 205.0f, 8,
+             Fade(SHIELD_LIGHT, 0.75f));
+    DrawCircleV((Vector2){ center.x - radius * 0.33f, center.y - radius * 0.68f },
+                1.8f * scale, Fade(WHITE, 0.8f));
+}
+
+static void draw_shield_break(const GameState *g, Vector2 center)
+{
+    float elapsed = SHIELD_INVINCIBLE - g->invincible_time;
+    float progress = fmaxf(0.0f, fminf(elapsed / SHIELD_INVINCIBLE, 1.0f));
+    float fade = 1.0f - progress;
+    float radius = 7.0f + 54.0f * progress;
+    DrawRing(center, radius, radius + 2.0f, 0.0f, 360.0f, 40, Fade(WHITE, 0.75f * fade));
+    DrawRing(center, radius + 3.0f, radius + 4.0f, 0.0f, 360.0f, 40,
+             Fade(SHIELD_LIGHT, 0.55f * fade));
+
+    for (int i = 0; i < 8; i++) {
+        float angle = (45.0f * (float)i + 22.5f) * DEG2RAD;
+        float travel = 16.0f + 48.0f * progress;
+        Vector2 piece = { center.x + cosf(angle) * travel,
+                          center.y + sinf(angle) * travel + 14.0f * progress * progress };
+        float size = 5.0f * fade + 1.0f;
+        float spin = angle + progress * 3.0f;
+        Vector2 a = { piece.x + cosf(spin) * size, piece.y + sinf(spin) * size };
+        Vector2 b = { piece.x + cosf(spin + 2.4f) * size, piece.y + sinf(spin + 2.4f) * size };
+        Vector2 c = { piece.x + cosf(spin + 4.8f) * size, piece.y + sinf(spin + 4.8f) * size };
+        DrawTriangle(a, b, c, Fade(i % 2 == 0 ? SHIELD : SHIELD_LIGHT, fade));
+        DrawLineEx((Vector2){ piece.x, piece.y },
+                   (Vector2){ piece.x + cosf(angle) * 5.0f, piece.y + sinf(angle) * 5.0f },
+                   1.0f, Fade(WHITE, 0.65f * fade));
+    }
+}
+
 /* 中飛行障礙（烏鴉，可蹲可跳）；其餘飛行障礙是低飛的蜜蜂，要跳 */
 static bool flies_mid(const Obstacle *o)
 {
@@ -1456,15 +1505,8 @@ static void draw_world(const GameState *g)
     if (game_skill_active(g) && !game_dashing(g)) draw_coin_orbit(g, p, true);   /* B 的金幣轉到前面 */
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
-    if (g->shield_ready) {
-        /* 護盾泡泡：淡色填滿、深色外框、左上一道反光，邊緣微微閃動 */
-        float shimmer = 0.5f + 0.5f * sinf(g->distance / 20.0f);
-        DrawCircleV(center, 36.0f, Fade(SHIELD_LIGHT, 0.22f));
-        DrawRing(center, 32.5f, 36.5f, 0.0f, 360.0f, 48, Fade(SHIELD, 0.75f + 0.25f * shimmer));
-        DrawRing(center, 36.5f, 38.0f, 0.0f, 360.0f, 48, SHIELD_DARK);
-        DrawRing(center, 26.0f, 29.0f, 200.0f, 250.0f, 12, Fade(WHITE, 0.8f));
-        DrawCircleV((Vector2){ center.x - 12.0f, center.y - 25.0f }, 1.8f, Fade(WHITE, 0.8f));
-    }
+    if (g->shield_ready) draw_shield_bubble(g, center);
+    else if (g->invincible_time > 0.0f) draw_shield_break(g, center);
 }
 
 static float roundness(Rectangle r, float radius);
