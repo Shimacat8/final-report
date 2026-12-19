@@ -564,7 +564,104 @@ static void draw_shatter(const Obstacle *o, int slot)
     }
 }
 
-/* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
+/* 三角形不管頂點順序都畫得出來：raylib 只畫逆時針的那一面，兩種順序各畫一次，只會留下一個 */
+static void draw_triangle_any(Vector2 a, Vector2 b, Vector2 c, Color color)
+{
+    DrawTriangle(a, b, c, color);
+    DrawTriangle(a, c, b, color);
+}
+
+/* C 衝刺防護罩的半個橢圓，phi 從 0（畫面頂端）到 PI（地面），PI / 2 是最前端。
+ * reach 是 DASH_SHIELD_REACH 時和邏輯的 game_dash_shield_x 一致，比較小就是裡面的弧 */
+static Vector2 dash_arc(float phi, float reach)
+{
+    return (Vector2){ PLAYER_X + PLAYER_STAND_W / 2.0f + reach * sinf(phi), GROUND_Y / 2.0f * (1.0f - cosf(phi)) };
+}
+
+/* 兩條弧之間的月牙形，inner 到 outer 由 a_in 漸變到 a_out 的透明度 */
+static void draw_arc_band(float inner, float outer, Color color, float a_in, float a_out)
+{
+    enum { SEGMENTS = 40 };
+    for (int i = 0; i < SEGMENTS; i++) {
+        float p0 = PI * (float)i / SEGMENTS, p1 = PI * (float)(i + 1) / SEGMENTS;
+        Vector2 i0 = dash_arc(p0, inner), i1 = dash_arc(p1, inner);
+        Vector2 o0 = dash_arc(p0, outer), o1 = dash_arc(p1, outer);
+        Color ci = Fade(color, a_in);
+        if (a_in == a_out) {
+            draw_triangle_any(i0, o0, o1, ci);
+            draw_triangle_any(i0, o1, i1, ci);
+            continue;
+        }
+        /* 透明度不同時切成幾層，看起來是漸層 */
+        for (int k = 0; k < 8; k++) {
+            float r0 = inner + (outer - inner) * (float)k / 8.0f, r1 = inner + (outer - inner) * (float)(k + 1) / 8.0f;
+            Color c = Fade(color, a_in + (a_out - a_in) * ((float)k + 0.5f) / 8.0f);
+            Vector2 q0 = dash_arc(p0, r0), q1 = dash_arc(p1, r0), q2 = dash_arc(p1, r1), q3 = dash_arc(p0, r1);
+            draw_triangle_any(q0, q3, q2, c);
+            draw_triangle_any(q0, q2, q1, c);
+        }
+    }
+}
+
+/* 沿著弧畫一段線，phi 從 from 到 to */
+static void draw_arc_line(float reach, float from, float to, float width, Color color)
+{
+    int steps = (int)(fabsf(to - from) / PI * 40.0f) + 1;
+    for (int i = 0; i < steps; i++) {
+        float p0 = from + (to - from) * (float)i / (float)steps, p1 = from + (to - from) * (float)(i + 1) / (float)steps;
+        DrawLineEx(dash_arc(p0, reach), dash_arc(p1, reach), width, color);
+    }
+}
+
+/* C 衝刺的防護罩：桃紅色的月牙形力場，邊緣最亮、往內漸淡，外面一圈淡淡的光暈。
+ * 白色的氣流從最前端沿著邊緣往上下兩邊滑開，裡面有一道道往外推的波紋；
+ * 圓弧碰到地面的地方揚起灰塵。剛發動時防護罩由小變大，快結束時邊緣閃爍提醒 */
+static void draw_dash_shield(const GameState *g, Color body)
+{
+    const float reach = DASH_SHIELD_REACH;
+    float elapsed = SKILL_C_SECONDS - g->skill_time, t = g->phase_time;
+    float open = fminf(elapsed / 0.18f, 1.0f);
+    open = 1.0f - (1.0f - open) * (1.0f - open);   /* 一開始快、最後慢 */
+    float r = reach * (0.3f + 0.7f * open);
+    float blink = g->skill_time < 0.6f && (int)(g->skill_time * 12.0f) % 2 == 0 ? 0.45f : 1.0f;
+
+    /* 力場：裡面幾乎透明，越靠近邊緣越濃 */
+    draw_arc_band(r * 0.45f, r * 0.8f, body, 0.0f, 0.10f * blink);
+    draw_arc_band(r * 0.8f, r - 3.0f, body, 0.10f * blink, 0.30f * blink);
+    draw_arc_band(r + 2.0f, r + 14.0f, body, 0.35f * blink, 0.0f);     /* 外面的光暈 */
+
+    /* 往外推的波紋：從裡面擴散到邊緣後消失 */
+    for (int i = 0; i < 2; i++) {
+        float k = fmodf(t * 1.6f + 0.5f * (float)i, 1.0f);
+        draw_arc_line(r * (0.5f + 0.45f * k), 0.15f, PI - 0.15f, 2.0f, Fade(RAYWHITE, 0.35f * sinf(PI * k) * blink));
+    }
+
+    /* 邊緣：桃紅色的粗線，內側一條白色的亮線 */
+    draw_arc_line(r, 0.0f, PI, 5.0f, Fade(body, 0.95f * blink));
+    draw_arc_line(r - 5.0f, 0.05f, PI - 0.05f, 2.0f, Fade(RAYWHITE, 0.8f * blink));
+
+    /* 氣流：短短的白線從最前端往上下滑開，越遠越淡 */
+    for (int i = 0; i < 4; i++) {
+        float s = fmodf(t * 1.3f + 0.25f * (float)i, 1.0f);
+        float fade = (1.0f - s) * blink;
+        for (int side = -1; side <= 1; side += 2) {
+            float phi = PI / 2.0f + (float)side * s * PI / 2.0f;
+            float tail = phi - (float)side * 0.16f;
+            draw_arc_line(r + 7.0f, tail, phi, 3.0f, Fade(RAYWHITE, 0.85f * fade));
+        }
+    }
+
+    /* 圓弧碰到地面的地方揚起灰塵，跟著地面往左飛 */
+    Vector2 foot = dash_arc(PI - 0.08f, r);
+    for (int i = 0; i < 6; i++) {
+        float s = fmodf(g->distance / 140.0f + (float)i / 6.0f, 1.0f);
+        float x = foot.x + 6.0f - s * 170.0f;
+        float y = GROUND_Y - 4.0f - (8.0f + 4.0f * (float)(i % 3)) * s;
+        DrawCircleV((Vector2){ x, y }, 4.0f + 9.0f * s, Fade(DUST, 0.75f * (1.0f - s)));
+    }
+}
+
+/* 技能特效。B：角色周圍發光；C：防護罩、殘影與速度線 */
 static void draw_skill_effect(const GameState *g, Box p, Color body)
 {
     if (!game_skill_active(g)) return;
@@ -577,32 +674,28 @@ static void draw_skill_effect(const GameState *g, Box p, Color body)
         return;
     }
 
-    for (int i = 1; i <= 3; i++) {
-        Rectangle ghost = { p.x - 18.0f * (float)i, p.y, p.w, p.h };
-        DrawRectangleRec(ghost, Fade(body, 0.3f - 0.08f * (float)i));
+    /* 速度線：每條的高度固定，橫向依距離捲動，長短粗細不一 */
+    for (int i = 0; i < 12; i++) {
+        float y = 30.0f + (float)((i * 97) % 390);
+        float len = 60.0f + (float)((i * 53) % 90);
+        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 160.0f);
+        float thick = i % 3 == 0 ? 3.0f : 2.0f;
+        DrawLineEx((Vector2){ x, y }, (Vector2){ x + len, y }, thick, Fade(RAYWHITE, 0.55f));
     }
 
-    /* 前方的防護罩：從畫面頂端到地面的圓弧，障礙碰到就飛走 */
-    enum { SEGMENTS = 32 };
-    Vector2 arc[SEGMENTS + 1];
-    for (int i = 0; i <= SEGMENTS; i++) {
-        float y = GROUND_Y / 2.0f * (1.0f - cosf(PI * (float)i / (float)SEGMENTS));  /* 兩端的點較密，弧線較平滑 */
-        arc[i] = (Vector2){ game_dash_shield_x(y), y };
+    /* 角色後面一道由粗變細的尾巴，和幾個越來越淡的殘影 */
+    Vector2 back = { p.x, center.y };
+    draw_triangle_any((Vector2){ back.x + 4.0f, p.y + 6.0f }, (Vector2){ back.x + 4.0f, p.y + p.h - 6.0f },
+                      (Vector2){ back.x - 130.0f, center.y }, Fade(body, 0.25f));
+    draw_triangle_any((Vector2){ back.x + 4.0f, center.y - 6.0f }, (Vector2){ back.x + 4.0f, center.y + 6.0f },
+                      (Vector2){ back.x - 90.0f, center.y }, Fade(RAYWHITE, 0.6f));
+    for (int i = 1; i <= 3; i++) {
+        float wobble = 2.0f * sinf(g->phase_time * 20.0f + (float)i);
+        Rectangle ghost = { p.x - 20.0f * (float)i, p.y + wobble, p.w, p.h };
+        DrawRectangleRec(ghost, Fade(body, 0.32f - 0.09f * (float)i));
     }
-    Vector2 middle = { PLAYER_X + PLAYER_STAND_W / 2.0f, GROUND_Y / 2.0f };
-    float   glow = 0.16f + 0.06f * sinf(g->phase_time * 14.0f);
-    for (int i = 0; i < SEGMENTS; i++) {
-        DrawTriangle(middle, arc[i + 1], arc[i], Fade(body, glow));
-        DrawLineEx(arc[i], arc[i + 1], 4.0f, Fade(body, 0.8f));
-        Vector2 a = { arc[i].x - 10.0f, arc[i].y }, b = { arc[i + 1].x - 10.0f, arc[i + 1].y };
-        DrawLineEx(a, b, 2.0f, Fade(RAYWHITE, 0.7f));
-    }
-    /* 速度線：每條的高度固定，橫向依距離捲動 */
-    for (int i = 0; i < 8; i++) {
-        float y = 40.0f + (float)((i * 97) % 380);
-        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 120.0f);
-        DrawRectangleRec((Rectangle){ x, y, 90.0f, 2.0f }, Fade(MUTED, 0.6f));
-    }
+
+    draw_dash_shield(g, body);
 }
 
 /* ---- 森林障礙。每個函式畫在 (x, y) 為左上角、w × h 的範圍裡，撞飛時由外面加上旋轉 ---- */
