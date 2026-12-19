@@ -14,7 +14,6 @@ static const Color INK       = {  45,  55,  72, 255 };
 static const Color MUTED     = { 113, 128, 150, 255 };
 static const Color ACCENT    = { 221, 107,  32, 255 };
 static const Color GROUND    = { 203, 213, 224, 255 };
-static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 static const Color COIN_DEEP  = { 214, 150,  28, 255 };   /* 金幣的內圈與刻痕 */
@@ -1538,13 +1537,79 @@ static void draw_help(void)
     draw_footer("ESC or ENTER: back");
 }
 
-static void draw_overlay(const char *title, const char *detail, const char *note, const char *hint)
+/* 暫停、結束畫面的一列數字：左邊名稱，右邊數值；coin 為 true 時數值前面有金幣 */
+static void draw_stat_row(Rectangle r, const char *label, const char *value, bool coin)
 {
-    DrawRectangle(0, 130, LOGIC_WIDTH, 200, Fade(RAYWHITE, 0.9f));
-    text_center(title, 150, 60, INK);
-    text_center(detail, 222, 24, ACCENT);
-    if (note) text_center(note, 256, 20, PLANT);
-    if (hint) text_center(hint, 292, 20, INK);
+    draw_row(r, false);
+    DrawText(label, (int)r.x + 16, (int)(r.y + (r.height - 20.0f) / 2.0f), 20, MUTED);
+    int right = (int)(r.x + r.width) - 16;
+    text_right(value, right, (int)(r.y + (r.height - 26.0f) / 2.0f), 26, INK);
+    if (coin) draw_coin((float)(right - MeasureText(value, 26) - 16), r.y + r.height / 2.0f, 0.0f, 0.0f);
+}
+
+/* 「NEW BEST!」的金色標籤，會呼吸，兩邊有閃光 */
+static void draw_best_badge(float cy, float t)
+{
+    const char *text = "NEW BEST!";
+    float pulse = 0.5f + 0.5f * sinf(t * 6.0f);
+    float w = (float)MeasureText(text, 22) + 36.0f;
+    Rectangle r = { (LOGIC_WIDTH - w) / 2.0f, cy - 16.0f, w, 32.0f };
+    Rectangle glow = grow(r, 3.0f + 2.0f * pulse);
+    DrawRectangleRounded(glow, 1.0f, 12, Fade(COIN_LIGHT, 0.5f + 0.4f * pulse));
+    DrawRectangleRounded(r, 1.0f, 12, COIN);
+    DrawRectangleRoundedLinesEx(r, 1.0f, 12, 2.0f, COIN_EDGE);
+    text_center(text, (int)r.y + 6, 22, RAYWHITE);
+    /* 兩邊的四角星 */
+    for (int side = -1; side <= 1; side += 2) {
+        float s = 5.0f + 2.5f * (side < 0 ? pulse : 1.0f - pulse);
+        Vector2 c = { LOGIC_WIDTH / 2.0f + (float)side * (w / 2.0f + 16.0f), cy };
+        DrawTriangle((Vector2){ c.x, c.y - s * 1.6f }, (Vector2){ c.x - s * 0.4f, c.y }, (Vector2){ c.x + s * 0.4f, c.y }, COIN);
+        DrawTriangle((Vector2){ c.x, c.y + s * 1.6f }, (Vector2){ c.x + s * 0.4f, c.y }, (Vector2){ c.x - s * 0.4f, c.y }, COIN);
+        DrawTriangle((Vector2){ c.x - s * 1.6f, c.y }, (Vector2){ c.x, c.y + s * 0.4f }, (Vector2){ c.x, c.y - s * 0.4f }, COIN);
+        DrawTriangle((Vector2){ c.x + s * 1.6f, c.y }, (Vector2){ c.x, c.y - s * 0.4f }, (Vector2){ c.x, c.y + s * 0.4f }, COIN);
+    }
+}
+
+/* 暫停與結束畫面：遊戲畫面變暗，中間彈出和選單一樣的圓角面板，裡面是本局的距離與金幣。
+ * best 時標題下面有「NEW BEST!」；note 是可以去解鎖角色的提示；hint 放在底部的牌子上 */
+static void draw_overlay(const GameState *g, const char *title, bool best, const char *note, const char *hint)
+{
+    const float w = 460.0f, row_h = 46.0f;
+    float t = g->phase_time;
+
+    /* 面板的高度依內容而定 */
+    float h = 82.0f + (best ? 44.0f : 0.0f) + 2.0f * (row_h + 10.0f) + (note ? 34.0f : 0.0f) + 12.0f;
+    Rectangle panel = { (LOGIC_WIDTH - w) / 2.0f, (GROUND_Y - h) / 2.0f + 10.0f, w, h };
+
+    DrawRectangle(0, 0, LOGIC_WIDTH, LOGIC_HEIGHT, Fade(BLACK, 0.4f * fminf(t / 0.15f, 1.0f)));
+
+    /* 彈出：從 85% 放大，稍微超過再回到原本大小 */
+    float k = fminf(t / 0.22f, 1.0f);
+    float pop = 1.0f + 2.2f * powf(k - 1.0f, 3.0f) + 1.2f * powf(k - 1.0f, 2.0f);
+    float scale = 0.85f + 0.15f * pop;
+    Vector2 mid = { panel.x + w / 2.0f, panel.y + h / 2.0f };
+    rlPushMatrix();
+    rlTranslatef(mid.x, mid.y, 0.0f);
+    rlScalef(scale, scale, 1.0f);
+    rlTranslatef(-mid.x, -mid.y, 0.0f);
+
+    draw_panel(panel);
+    float y = panel.y + 18.0f;
+    draw_title(title, (int)y, 50);
+    y += 64.0f;
+    if (best) {
+        draw_best_badge(y + 16.0f, t);
+        y += 44.0f;
+    }
+    Rectangle row = { panel.x + 24.0f, y, w - 48.0f, row_h };
+    draw_stat_row(row, "DISTANCE", TextFormat("%d m", g->score), false);
+    row.y += row_h + 10.0f;
+    draw_stat_row(row, "COINS", TextFormat("+%d", g->run_coins), true);
+    y = row.y + row_h + 10.0f;
+    if (note) text_center(note, (int)y + 6, 20, SELECT);
+
+    rlPopMatrix();
+    if (hint) draw_footer(hint);
 }
 
 /* 結束畫面：本局剛達到門檻、可以去解鎖的角色 */
@@ -1589,15 +1654,12 @@ void render_draw(const GameState *g)
     case PHASE_PAUSED:
         draw_world(g);
         draw_hud(g);
-        draw_overlay("PAUSED", TextFormat("%d m", g->score), NULL, "P or ENTER: resume     ESC: main menu");
+        draw_overlay(g, "PAUSED", false, NULL, "P or ENTER: resume     ESC: main menu");
         break;
     case PHASE_GAME_OVER:
         draw_world(g);
         draw_hud(g);
-        draw_overlay("GAME OVER",
-                     TextFormat(g->new_record ? "New best: %d m   Coins: +%d" : "%d m   Coins: +%d",
-                                g->score, g->run_coins),
-                     unlock_note(g),
+        draw_overlay(g, "GAME OVER", g->new_record, unlock_note(g),
                      /* 按鍵生效後才顯示，避免看到提示卻按了沒反應 */
                      g->phase_time >= RESTART_DELAY ? "SPACE or ENTER: retry     ESC: main menu" : NULL);
         break;
