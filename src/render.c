@@ -14,7 +14,6 @@ static const Color INK       = {  45,  55,  72, 255 };
 static const Color MUTED     = { 113, 128, 150, 255 };
 static const Color ACCENT    = { 221, 107,  32, 255 };
 static const Color GROUND    = { 203, 213, 224, 255 };
-static const Color PLANT     = {  47, 133,  90, 255 };
 static const Color COIN      = { 236, 181,  32, 255 };
 static const Color COIN_EDGE = { 183, 121,  31, 255 };
 static const Color COIN_DEEP  = { 214, 150,  28, 255 };   /* 金幣的內圈與刻痕 */
@@ -358,17 +357,50 @@ static bool flies_mid(const Obstacle *o)
     return o->type == OBSTACLE_FLYING && o->floor_y - (o->y + o->h) >= FLYING_MID;
 }
 
-/* B 把障礙炸成粒子時，粒子的顏色 */
-static Color obstacle_color(const Obstacle *o)
+static const Color DUST = { 238, 232, 216, 255 };   /* 跳躍、落地與障礙炸開時揚起的灰塵 */
+
+/* 圓角半徑換成 raylib 的 roundness */
+static float roundness(Rectangle r, float radius)
+{
+    return fminf(2.0f * radius / fminf(r.width, r.height), 1.0f);
+}
+
+static Rectangle grow(Rectangle r, float by)
+{
+    return (Rectangle){ r.x - by, r.y - by, r.width + 2.0f * by, r.height + 2.0f * by };
+}
+
+/* 一片葉子，(x, y) 是中心，angle 是角度 */
+static void draw_leaf(float x, float y, float angle, float size, Color color)
+{
+    rlPushMatrix();
+    rlTranslatef(x, y, 0.0f);
+    rlRotatef(angle, 0.0f, 0.0f, 1.0f);
+    DrawEllipseV((Vector2){ 0.0f, 0.0f }, 6.0f * size, 2.8f * size, color);
+    DrawLineEx((Vector2){ -6.5f * size, 0.0f }, (Vector2){ 5.0f * size, 0.0f }, 0.8f, ColorBrightness(color, -0.3f));
+    rlPopMatrix();
+}
+
+/* B 把障礙變成金幣時，碎片的樣子跟著障礙的材質 */
+typedef enum { BIT_CHUNK, BIT_SPLINTER, BIT_SHARD, BIT_LEAF, BIT_FEATHER } BitShape;
+
+typedef struct {
+    Color    main, light, edge;
+    BitShape shape;
+} Debris;
+
+static Debris obstacle_debris(const Obstacle *o)
 {
     switch (o->type) {
-    case OBSTACLE_WALL:       return STONE;
+    case OBSTACLE_WALL:       return (Debris){ STONE, STONE_LIGHT, STONE_DARK, BIT_CHUNK };
     case OBSTACLE_SPIKE:
     case OBSTACLE_TRAP_BELOW:
-    case OBSTACLE_TRAP_ABOVE: return THORN;
-    case OBSTACLE_FLYING:     return flies_mid(o) ? CROW : BEE;
-    case OBSTACLE_HANGING:    return VINE;
-    default:                  return WOOD;    /* 樹樁、樹枝 */
+    case OBSTACLE_TRAP_ABOVE: return (Debris){ THORN, THORN_LIGHT, THORN_DARK, BIT_SHARD };
+    case OBSTACLE_FLYING:
+        return flies_mid(o) ? (Debris){ CROW, CROW_LIGHT, CROW, BIT_FEATHER }
+                            : (Debris){ BEE, WING, BEE_STRIPE, BIT_CHUNK };
+    case OBSTACLE_HANGING:    return (Debris){ LEAF, VINE, VINE_DARK, BIT_LEAF };
+    default:                  return (Debris){ WOOD, WOOD_LIGHT, WOOD_DARK, BIT_SPLINTER };   /* 樹樁、樹枝 */
     }
 }
 
@@ -388,72 +420,355 @@ static int clamp_int(int v, int lo, int hi)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-/* B 把障礙變成金幣時，障礙炸成粒子往四周散開並淡出（方塊版，M4 換成正式的特效）。
- * 粒子的位置都由炸開後的時間算出來，邏輯不用存每一顆。 */
-static void draw_shatter(const Obstacle *o, int slot, Color color)
+/* 四角星的閃光，c 是中心，s 是大小 */
+static void draw_sparkle(Vector2 c, float s, Color color)
 {
-    int   cols = clamp_int((int)(o->w / 10.0f), 2, 6);
-    int   rows = clamp_int((int)(o->h / 12.0f), 2, 12);
-    float t = o->shatter_time;
-    float fade = 1.0f - t / SHATTER_SECONDS;
-    float cx = o->x + o->w / 2.0f, cy = o->y + o->h / 2.0f;
+    DrawTriangle((Vector2){ c.x, c.y - s * 1.6f }, (Vector2){ c.x - s * 0.4f, c.y }, (Vector2){ c.x + s * 0.4f, c.y }, color);
+    DrawTriangle((Vector2){ c.x, c.y + s * 1.6f }, (Vector2){ c.x + s * 0.4f, c.y }, (Vector2){ c.x - s * 0.4f, c.y }, color);
+    DrawTriangle((Vector2){ c.x - s * 1.6f, c.y }, (Vector2){ c.x, c.y + s * 0.4f }, (Vector2){ c.x, c.y - s * 0.4f }, color);
+    DrawTriangle((Vector2){ c.x + s * 1.6f, c.y }, (Vector2){ c.x, c.y - s * 0.4f }, (Vector2){ c.x, c.y + s * 0.4f }, color);
+}
 
+/* 一塊碎片，畫在原點，外面已經轉好角度。size 約是碎片的半徑，n 讓每塊的形狀不同 */
+static void draw_bit(Debris d, float size, unsigned n, float alpha)
+{
+    Color main = Fade(d.main, alpha), light = Fade(d.light, alpha), edge = Fade(d.edge, alpha);
+
+    switch (d.shape) {
+    case BIT_CHUNK: {                               /* 不規則的五邊形石塊，深色外框，左上亮面 */
+        Vector2 outer[7], inner[7];
+        outer[0] = inner[0] = (Vector2){ 0.0f, 0.0f };
+        for (int k = 0; k < 5; k++) {
+            float a = 2.0f * PI * ((float)k + 0.6f * hash01(n + (unsigned)k)) / 5.0f;
+            float r = size * (0.75f + 0.35f * hash01(n + 10u + (unsigned)k));
+            outer[5 - k] = (Vector2){ cosf(a) * r, sinf(a) * r };   /* 倒過來排成逆時針，raylib 才畫得出來 */
+            inner[5 - k] = (Vector2){ cosf(a) * (r - 1.5f), sinf(a) * (r - 1.5f) };
+        }
+        outer[6] = outer[1];
+        inner[6] = inner[1];
+        DrawTriangleFan(outer, 7, edge);
+        DrawTriangleFan(inner, 7, main);
+        DrawTriangle((Vector2){ -size * 0.45f, -size * 0.45f }, (Vector2){ -size * 0.45f, size * 0.05f },
+                     (Vector2){ size * 0.05f, -size * 0.45f }, light);
+        break;
+    }
+    case BIT_SPLINTER: {                            /* 細長的木屑 */
+        float len = size * 2.2f, wid = size * 0.7f;
+        DrawRectangleRec((Rectangle){ -len / 2.0f - 1.0f, -wid / 2.0f - 1.0f, len + 2.0f, wid + 2.0f }, edge);
+        DrawRectangleRec((Rectangle){ -len / 2.0f, -wid / 2.0f, len, wid }, main);
+        DrawRectangleRec((Rectangle){ -len / 2.0f + 1.0f, -wid / 2.0f, len * 0.7f, wid * 0.4f }, light);
+        break;
+    }
+    case BIT_SHARD: {                               /* 尖尖的刺 */
+        Vector2 tip = { 0.0f, -size * 1.4f }, l = { -size * 0.7f, size * 0.8f }, r = { size * 0.7f, size * 0.8f };
+        DrawTriangle((Vector2){ tip.x, tip.y - 1.5f }, (Vector2){ l.x - 1.5f, l.y + 1.0f }, (Vector2){ r.x + 1.5f, r.y + 1.0f }, edge);
+        DrawTriangle(tip, l, r, main);
+        DrawTriangle(tip, (Vector2){ l.x * 0.4f, l.y * 0.6f }, (Vector2){ 0.0f, r.y * 0.6f }, light);
+        break;
+    }
+    case BIT_LEAF:
+        draw_leaf(0.0f, 0.0f, 0.0f, size / 4.5f, hash01(n) < 0.5f ? main : edge);
+        break;
+    case BIT_FEATHER:                               /* 烏鴉的羽毛 */
+        DrawEllipseV((Vector2){ 0.0f, 0.0f }, size * 1.5f, size * 0.55f, main);
+        DrawLineEx((Vector2){ -size * 1.7f, 0.0f }, (Vector2){ size * 1.3f, 0.0f }, 1.0f, light);
+        break;
+    }
+}
+
+/* B 把障礙變成金幣：障礙先閃成一團金光，碎片照材質往四周炸開、落下並淡出，
+ * 金色的四角星往上飄，地上的障礙在腳邊揚起一陣煙。
+ * 每樣東西的位置都由炸開後的時間算出來，邏輯不用存每一顆。 */
+static void draw_shatter(const Obstacle *o, int slot)
+{
+    float     t = o->shatter_time, life = t / SHATTER_SECONDS;
+    float     fade = life < 0.55f ? 1.0f : 1.0f - (life - 0.55f) / 0.45f;
+    Rectangle box = { o->x, o->y, o->w, o->h };
+    Vector2   center = { o->x + o->w / 2.0f, o->y + o->h / 2.0f };
+    Debris    d = obstacle_debris(o);
+    bool      grounded = o->floor_y - (o->y + o->h) < 2.0f;
+    bool      airy = d.shape == BIT_LEAF || d.shape == BIT_FEATHER;   /* 葉子和羽毛飄得慢 */
+    unsigned  base = (unsigned)slot * 4096u;
+
+    /* 腳邊的煙 */
+    if (grounded) {
+        for (int i = 0; i < 5; i++) {
+            unsigned n = base + 3000u + (unsigned)i * 8u;
+            float side = ((float)i - 2.0f) / 2.0f;
+            float x = center.x + side * (o->w / 2.0f + 6.0f) + side * 40.0f * t;
+            float y = o->floor_y - 6.0f - (14.0f + 10.0f * hash01(n)) * t;
+            float r = 5.0f + 12.0f * sqrtf(life) * (0.7f + 0.3f * hash01(n + 1));
+            DrawCircleV((Vector2){ x, y }, r, Fade(DUST, 0.7f * (1.0f - life)));
+        }
+    }
+
+    /* 一開始障礙的位置閃一下金光，往外擴大淡掉 */
+    float flash = fminf(t / 0.16f, 1.0f);
+    if (flash < 1.0f) {
+        Rectangle glow = grow(box, 3.0f + 16.0f * flash);
+        DrawRectangleRounded(glow, roundness(glow, 14.0f), 8, Fade(COIN_LIGHT, 0.85f * (1.0f - flash)));
+        Rectangle core = grow(box, -fminf(o->w, o->h) * 0.25f * flash);
+        DrawRectangleRounded(core, roundness(core, 10.0f), 8, Fade(RAYWHITE, 0.9f * (1.0f - flash)));
+    }
+    /* 金色的外圈慢一點擴散 */
+    float wave = fminf(t / 0.32f, 1.0f);
+    if (wave < 1.0f) {
+        Rectangle ring = grow(box, 6.0f + 30.0f * wave);
+        DrawRectangleRoundedLinesEx(ring, roundness(ring, 18.0f), 8, 3.0f * (1.0f - wave) + 1.0f, Fade(COIN, 0.9f * (1.0f - wave)));
+    }
+
+    /* 碎片：從障礙範圍內排成格子的點出發，離中心越遠飛得越往外 */
+    int   cols = clamp_int((int)(o->w / 12.0f), 2, 5);
+    int   rows = clamp_int((int)(o->h / 16.0f), 2, 10);
+    float floor = o->floor_y;
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
-            unsigned n = (unsigned)((slot * 16 + r) * 16 + c) * 4u;
-            float px = o->x + o->w * ((float)c + 0.5f) / (float)cols;
-            float py = o->y + o->h * ((float)r + 0.5f) / (float)rows;
-            float dx = px - cx + (hash01(n) - 0.5f) * 24.0f;
-            float dy = py - cy + (hash01(n + 1) - 0.5f) * 24.0f;
+            unsigned n = base + (unsigned)(r * 16 + c) * 16u;
+            float px = o->x + o->w * ((float)c + 0.2f + 0.6f * hash01(n)) / (float)cols;
+            float py = o->y + o->h * ((float)r + 0.2f + 0.6f * hash01(n + 1)) / (float)rows;
+            float dx = px - center.x + (hash01(n + 2) - 0.5f) * 30.0f;
+            float dy = py - center.y + (hash01(n + 3) - 0.5f) * 30.0f;
             float length = sqrtf(dx * dx + dy * dy) + 1.0f;
-            float speed = 220.0f + 260.0f * hash01(n + 2);
+            float speed = (airy ? 90.0f : 170.0f) + (airy ? 110.0f : 230.0f) * hash01(n + 4);
+            float gravity = airy ? 160.0f : 980.0f;
+            float lift = airy ? 60.0f : 260.0f;
             float x = px + dx / length * speed * t;
-            float y = py + (dy / length * speed - 160.0f) * t + 450.0f * t * t;   /* 先往上炸，再落下 */
-            float size = (4.0f + 5.0f * hash01(n + 3)) * (0.4f + 0.6f * fade);
-            DrawRectangleRec((Rectangle){ x - size / 2.0f, y - size / 2.0f, size, size }, Fade(color, fade));
+            float y = py + (dy / length * speed - lift) * t + 0.5f * gravity * t * t;
+            float size = 3.5f + 3.5f * hash01(n + 5);
+            float spin = (hash01(n + 6) - 0.5f) * (airy ? 300.0f : 1400.0f);
+            float angle = 360.0f * hash01(n + 7) + spin * t;
+            if (airy) x += 10.0f * sinf(t * 9.0f + 6.28f * hash01(n + 8));   /* 左右擺動 */
+            if (y > floor - size) y = floor - size;     /* 落到地上就停住 */
+
+            rlPushMatrix();
+            rlTranslatef(x, y, 0.0f);
+            rlRotatef(angle, 0.0f, 0.0f, 1.0f);
+            draw_bit(d, size * (0.6f + 0.4f * fade), n + 9u, fade);
+            rlPopMatrix();
+        }
+    }
+
+    /* 金色的四角星：變成金幣的感覺，一閃一閃往上飄 */
+    int stars = clamp_int((int)((o->w + o->h) / 30.0f), 3, 8);
+    for (int i = 0; i < stars; i++) {
+        unsigned n = base + 2000u + (unsigned)i * 8u;
+        float start = 0.25f * hash01(n);
+        if (life < start) continue;
+        float k = (life - start) / (1.0f - start);
+        Vector2 at = { o->x - 8.0f + (o->w + 16.0f) * hash01(n + 1),
+                       o->y + o->h * hash01(n + 2) - (30.0f + 40.0f * hash01(n + 3)) * k };
+        float twinkle = 0.5f + 0.5f * sinf(t * 22.0f + 6.28f * hash01(n + 4));
+        float s = (2.5f + 2.5f * hash01(n + 5)) * (0.6f + 0.4f * twinkle) * sinf(PI * k);
+        draw_sparkle(at, s * 1.4f, Fade(COIN_LIGHT, 0.8f));
+        draw_sparkle(at, s, COIN);
+    }
+}
+
+/* 技能快結束時閃爍提醒：最後 0.6 秒每 1/12 秒變淡一次 */
+static float skill_blink(const GameState *g)
+{
+    return g->skill_time < 0.6f && (int)(g->skill_time * 12.0f) % 2 == 0 ? 0.45f : 1.0f;
+}
+
+/* 三角形不管頂點順序都畫得出來：raylib 只畫逆時針的那一面，兩種順序各畫一次，只會留下一個 */
+static void draw_triangle_any(Vector2 a, Vector2 b, Vector2 c, Color color)
+{
+    DrawTriangle(a, b, c, color);
+    DrawTriangle(a, c, b, color);
+}
+
+/* C 衝刺防護罩的半個橢圓，phi 從 0（畫面頂端）到 PI（地面），PI / 2 是最前端。
+ * reach 是 DASH_SHIELD_REACH 時和邏輯的 game_dash_shield_x 一致，比較小就是裡面的弧 */
+static Vector2 dash_arc(float phi, float reach)
+{
+    return (Vector2){ PLAYER_X + PLAYER_STAND_W / 2.0f + reach * sinf(phi), GROUND_Y / 2.0f * (1.0f - cosf(phi)) };
+}
+
+/* 兩條弧之間的月牙形，inner 到 outer 由 a_in 漸變到 a_out 的透明度 */
+static void draw_arc_band(float inner, float outer, Color color, float a_in, float a_out)
+{
+    enum { SEGMENTS = 40 };
+    for (int i = 0; i < SEGMENTS; i++) {
+        float p0 = PI * (float)i / SEGMENTS, p1 = PI * (float)(i + 1) / SEGMENTS;
+        Vector2 i0 = dash_arc(p0, inner), i1 = dash_arc(p1, inner);
+        Vector2 o0 = dash_arc(p0, outer), o1 = dash_arc(p1, outer);
+        Color ci = Fade(color, a_in);
+        if (a_in == a_out) {
+            draw_triangle_any(i0, o0, o1, ci);
+            draw_triangle_any(i0, o1, i1, ci);
+            continue;
+        }
+        /* 透明度不同時切成幾層，看起來是漸層 */
+        for (int k = 0; k < 8; k++) {
+            float r0 = inner + (outer - inner) * (float)k / 8.0f, r1 = inner + (outer - inner) * (float)(k + 1) / 8.0f;
+            Color c = Fade(color, a_in + (a_out - a_in) * ((float)k + 0.5f) / 8.0f);
+            Vector2 q0 = dash_arc(p0, r0), q1 = dash_arc(p1, r0), q2 = dash_arc(p1, r1), q3 = dash_arc(p0, r1);
+            draw_triangle_any(q0, q3, q2, c);
+            draw_triangle_any(q0, q2, q1, c);
         }
     }
 }
 
-/* 技能特效（方塊版，M4 換成正式的圖）。B：角色周圍發光；C：殘影與速度線。 */
+/* 沿著弧畫一段線，phi 從 from 到 to */
+static void draw_arc_line(float reach, float from, float to, float width, Color color)
+{
+    int steps = (int)(fabsf(to - from) / PI * 40.0f) + 1;
+    for (int i = 0; i < steps; i++) {
+        float p0 = from + (to - from) * (float)i / (float)steps, p1 = from + (to - from) * (float)(i + 1) / (float)steps;
+        DrawLineEx(dash_arc(p0, reach), dash_arc(p1, reach), width, color);
+    }
+}
+
+/* C 衝刺的防護罩：桃紅色的月牙形力場，邊緣最亮、往內漸淡，外面一圈淡淡的光暈。
+ * 白色的氣流從最前端沿著邊緣往上下兩邊滑開，裡面有一道道往外推的波紋；
+ * 圓弧碰到地面的地方揚起灰塵。剛發動時防護罩由小變大，快結束時邊緣閃爍提醒 */
+static void draw_dash_shield(const GameState *g, Color body)
+{
+    const float reach = DASH_SHIELD_REACH;
+    float elapsed = SKILL_C_SECONDS - g->skill_time, t = g->phase_time;
+    float open = fminf(elapsed / 0.18f, 1.0f);
+    open = 1.0f - (1.0f - open) * (1.0f - open);   /* 一開始快、最後慢 */
+    float r = reach * (0.3f + 0.7f * open);
+    float blink = skill_blink(g);
+
+    /* 力場：裡面幾乎透明，越靠近邊緣越濃 */
+    draw_arc_band(r * 0.45f, r * 0.8f, body, 0.0f, 0.10f * blink);
+    draw_arc_band(r * 0.8f, r - 3.0f, body, 0.10f * blink, 0.30f * blink);
+    draw_arc_band(r + 2.0f, r + 14.0f, body, 0.35f * blink, 0.0f);     /* 外面的光暈 */
+
+    /* 往外推的波紋：從裡面擴散到邊緣後消失 */
+    for (int i = 0; i < 2; i++) {
+        float k = fmodf(t * 1.6f + 0.5f * (float)i, 1.0f);
+        draw_arc_line(r * (0.5f + 0.45f * k), 0.15f, PI - 0.15f, 2.0f, Fade(RAYWHITE, 0.35f * sinf(PI * k) * blink));
+    }
+
+    /* 邊緣：桃紅色的粗線，內側一條白色的亮線 */
+    draw_arc_line(r, 0.0f, PI, 5.0f, Fade(body, 0.95f * blink));
+    draw_arc_line(r - 5.0f, 0.05f, PI - 0.05f, 2.0f, Fade(RAYWHITE, 0.8f * blink));
+
+    /* 氣流：短短的白線從最前端往上下滑開，越遠越淡 */
+    for (int i = 0; i < 4; i++) {
+        float s = fmodf(t * 1.3f + 0.25f * (float)i, 1.0f);
+        float fade = (1.0f - s) * blink;
+        for (int side = -1; side <= 1; side += 2) {
+            float phi = PI / 2.0f + (float)side * s * PI / 2.0f;
+            float tail = phi - (float)side * 0.16f;
+            draw_arc_line(r + 7.0f, tail, phi, 3.0f, Fade(RAYWHITE, 0.85f * fade));
+        }
+    }
+
+    /* 圓弧碰到地面的地方揚起灰塵，跟著地面往左飛 */
+    Vector2 foot = dash_arc(PI - 0.08f, r);
+    for (int i = 0; i < 6; i++) {
+        float s = fmodf(g->distance / 140.0f + (float)i / 6.0f, 1.0f);
+        float x = foot.x + 6.0f - s * 170.0f;
+        float y = GROUND_Y - 4.0f - (8.0f + 4.0f * (float)(i % 3)) * s;
+        DrawCircleV((Vector2){ x, y }, 4.0f + 9.0f * s, Fade(DUST, 0.75f * (1.0f - s)));
+    }
+}
+
+/* B 的光圈裡繞著腰轉的三枚小金幣。front 為 true 時只畫轉到前半圈的，蓋在角色上面 */
+static void draw_coin_orbit(const GameState *g, Box p, bool front)
+{
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    for (int i = 0; i < 3; i++) {
+        float a = g->phase_time * 3.2f + 2.0944f * (float)i;
+        float depth = sinf(a);                      /* 正的在前面，負的在後面 */
+        if ((depth > 0.0f) != front) continue;
+        float scale = 0.55f + 0.12f * depth;
+        rlPushMatrix();
+        rlTranslatef(center.x + 46.0f * cosf(a), center.y + 6.0f + 14.0f * depth, 0.0f);
+        rlScalef(scale, scale, 1.0f);
+        draw_coin(0.0f, 0.0f, a * 2.0f, 0.0f);
+        rlPopMatrix();
+    }
+}
+
+/* B 的光圈（角色後面的部分）：發動的瞬間一圈金色的波紋掃過整個畫面，障礙同時炸開；
+ * 之後角色周圍是一團金色的光、內側綠色的圈、外側轉動的金色虛線圈，金色的四角星往上飄 */
+static void draw_coin_aura(const GameState *g, Box p, Color body)
+{
+    Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
+    float elapsed = SKILL_B_SECONDS - g->skill_time, t = g->phase_time;
+    float blink = skill_blink(g);
+
+    /* 發動的波紋：一開始快、之後慢，擴散到整個畫面 */
+    const float wave_time = 0.5f;
+    if (elapsed < wave_time) {
+        float k = elapsed / wave_time, ease = 1.0f - (1.0f - k) * (1.0f - k);
+        float r = 30.0f + 1050.0f * ease;
+        DrawRing(center, r - 14.0f, r, 0.0f, 360.0f, 96, Fade(COIN_LIGHT, 0.55f * (1.0f - k)));
+        DrawRing(center, r - 4.0f, r, 0.0f, 360.0f, 96, Fade(COIN, 0.9f * (1.0f - k)));
+        if (k < 0.4f) DrawCircleV(center, 40.0f + 40.0f * k, Fade(RAYWHITE, 0.7f * (1.0f - k / 0.4f)));
+    }
+
+    /* 金色的光：一層層疊上去，中間最亮，會呼吸 */
+    float breathe = 1.0f + 0.06f * sinf(t * 6.0f);
+    for (int i = 0; i < 10; i++) {
+        float r = (34.0f + 3.6f * (float)i) * breathe;
+        DrawCircleV(center, r, Fade(COIN_LIGHT, 0.055f * blink));
+    }
+
+    /* 內側綠色的細圈，外側轉動的金色虛線圈 */
+    DrawRing(center, 39.0f * breathe, 41.5f * breathe, 0.0f, 360.0f, 48, Fade(body, 0.6f * blink));
+    float spin = t * 90.0f;
+    for (int i = 0; i < 10; i++) {
+        float a0 = spin + 36.0f * (float)i;
+        DrawRing(center, 47.0f, 50.0f, a0, a0 + 22.0f, 8, Fade(COIN, 0.9f * blink));
+    }
+    /* 虛線圈上反方向轉的四顆小星 */
+    for (int i = 0; i < 4; i++) {
+        float a = (-spin * 1.5f + 90.0f * (float)i) * DEG2RAD;
+        draw_sparkle((Vector2){ center.x + 48.5f * cosf(a), center.y + 48.5f * sinf(a) }, 3.0f, Fade(RAYWHITE, blink));
+    }
+
+    /* 往上飄的四角星，每顆的週期錯開 */
+    for (int i = 0; i < 7; i++) {
+        unsigned n = 5101u + (unsigned)i * 7u;
+        float s = fmodf(t * 0.9f + (float)i / 7.0f, 1.0f);
+        Vector2 at = { center.x + (hash01(n) - 0.5f) * 80.0f + 6.0f * sinf(t * 4.0f + (float)i),
+                       center.y + 30.0f - 90.0f * s };
+        float size = (2.5f + 2.0f * hash01(n + 1)) * sinf(PI * s);
+        draw_sparkle(at, size * 1.5f, Fade(COIN_LIGHT, 0.8f * blink));
+        draw_sparkle(at, size, Fade(COIN, blink));
+    }
+
+    draw_coin_orbit(g, p, false);
+}
+
+/* 技能特效（角色後面的部分）。B：金色光圈；C：防護罩、尾巴、殘影與速度線 */
 static void draw_skill_effect(const GameState *g, Box p, Color body)
 {
     if (!game_skill_active(g)) return;
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
 
     if (!game_dashing(g)) {
-        float pulse = 44.0f + 4.0f * sinf(g->phase_time * 12.0f);
-        DrawCircleV(center, pulse, Fade(body, 0.18f));
-        DrawRing(center, pulse - 3.0f, pulse, 0.0f, 360.0f, 32, Fade(body, 0.6f));
+        draw_coin_aura(g, p, body);
         return;
     }
 
-    for (int i = 1; i <= 3; i++) {
-        Rectangle ghost = { p.x - 18.0f * (float)i, p.y, p.w, p.h };
-        DrawRectangleRec(ghost, Fade(body, 0.3f - 0.08f * (float)i));
+    /* 速度線：每條的高度固定，橫向依距離捲動，長短粗細不一 */
+    for (int i = 0; i < 12; i++) {
+        float y = 30.0f + (float)((i * 97) % 390);
+        float len = 60.0f + (float)((i * 53) % 90);
+        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 160.0f);
+        float thick = i % 3 == 0 ? 3.0f : 2.0f;
+        DrawLineEx((Vector2){ x, y }, (Vector2){ x + len, y }, thick, Fade(RAYWHITE, 0.55f));
     }
 
-    /* 前方的防護罩：從畫面頂端到地面的圓弧，障礙碰到就飛走 */
-    enum { SEGMENTS = 32 };
-    Vector2 arc[SEGMENTS + 1];
-    for (int i = 0; i <= SEGMENTS; i++) {
-        float y = GROUND_Y / 2.0f * (1.0f - cosf(PI * (float)i / (float)SEGMENTS));  /* 兩端的點較密，弧線較平滑 */
-        arc[i] = (Vector2){ game_dash_shield_x(y), y };
+    /* 角色後面一道由粗變細的尾巴，和幾個越來越淡的殘影 */
+    Vector2 back = { p.x, center.y };
+    draw_triangle_any((Vector2){ back.x + 4.0f, p.y + 6.0f }, (Vector2){ back.x + 4.0f, p.y + p.h - 6.0f },
+                      (Vector2){ back.x - 130.0f, center.y }, Fade(body, 0.25f));
+    draw_triangle_any((Vector2){ back.x + 4.0f, center.y - 6.0f }, (Vector2){ back.x + 4.0f, center.y + 6.0f },
+                      (Vector2){ back.x - 90.0f, center.y }, Fade(RAYWHITE, 0.6f));
+    for (int i = 1; i <= 3; i++) {
+        float wobble = 2.0f * sinf(g->phase_time * 20.0f + (float)i);
+        Rectangle ghost = { p.x - 20.0f * (float)i, p.y + wobble, p.w, p.h };
+        DrawRectangleRec(ghost, Fade(body, 0.32f - 0.09f * (float)i));
     }
-    Vector2 middle = { PLAYER_X + PLAYER_STAND_W / 2.0f, GROUND_Y / 2.0f };
-    float   glow = 0.16f + 0.06f * sinf(g->phase_time * 14.0f);
-    for (int i = 0; i < SEGMENTS; i++) {
-        DrawTriangle(middle, arc[i + 1], arc[i], Fade(body, glow));
-        DrawLineEx(arc[i], arc[i + 1], 4.0f, Fade(body, 0.8f));
-        Vector2 a = { arc[i].x - 10.0f, arc[i].y }, b = { arc[i + 1].x - 10.0f, arc[i + 1].y };
-        DrawLineEx(a, b, 2.0f, Fade(RAYWHITE, 0.7f));
-    }
-    /* 速度線：每條的高度固定，橫向依距離捲動 */
-    for (int i = 0; i < 8; i++) {
-        float y = 40.0f + (float)((i * 97) % 380);
-        float x = LOGIC_WIDTH - fmodf(g->distance * 1.5f + (float)(i * 173), LOGIC_WIDTH + 120.0f);
-        DrawRectangleRec((Rectangle){ x, y, 90.0f, 2.0f }, Fade(MUTED, 0.6f));
-    }
+
+    draw_dash_shield(g, body);
 }
 
 /* ---- 森林障礙。每個函式畫在 (x, y) 為左上角、w × h 的範圍裡，撞飛時由外面加上旋轉 ---- */
@@ -733,14 +1048,93 @@ static void draw_obstacle_shape(const GameState *g, const Obstacle *o, int slot,
     }
 }
 
-/* 被 C 撞飛的障礙：整組繞中心旋轉 */
+/* 撞飛後經過的秒數。角度從 0 開始以 spin 等速增加，所以不用另外存 */
+static float knock_time(const Obstacle *o)
+{
+    return o->spin != 0.0f ? o->angle / o->spin : 0.0f;
+}
+
+/* 撞飛後 t 秒時障礙的中心。邏輯是 x 等速、y 受重力的拋物線，從現在的位置與速度往回推 */
+static Vector2 knock_center(const Obstacle *o, float now, float t)
+{
+    float back = now - t;
+    float vy0 = o->vy - KNOCK_GRAVITY * now;        /* 撞到時的初速 */
+    float x = o->x - o->vx * back;
+    float y = o->y - (vy0 * now + 0.5f * KNOCK_GRAVITY * now * now) + vy0 * t + 0.5f * KNOCK_GRAVITY * t * t;
+    return (Vector2){ x + o->w / 2.0f, y + o->h / 2.0f };
+}
+
+/* 撞到的瞬間：防護罩上爆出一個桃紅色的星形、一圈擴散的光環和往右上噴的火花。
+ * 跟著防護罩固定在畫面上，不隨地面捲動 */
+static void draw_knock_hit(const Obstacle *o, int slot, float t, Color body)
+{
+    const float life = 0.26f;
+    if (t >= life) return;
+    float k = t / life, fade = 1.0f - k;
+    Vector2 start = knock_center(o, t, 0.0f);
+    float middle = GROUND_Y / 2.0f;
+    float top = start.y - o->h / 2.0f, bottom = start.y + o->h / 2.0f;
+    float hy = middle < top ? top : middle > bottom ? bottom : middle;   /* 撞到的那一點，最靠近防護罩中間 */
+    Vector2 hit = { fminf(start.x - o->w / 2.0f, game_dash_shield_x(hy)), hy };
+
+    /* 光環 */
+    DrawRing(hit, 10.0f + 40.0f * k, 14.0f + 42.0f * k, 0.0f, 360.0f, 32, Fade(body, 0.7f * fade));
+
+    /* 星形：10 個尖角，外層桃紅、內層白色，越來越大並淡出 */
+    enum { TIPS = 10 };
+    Vector2 star[2 * TIPS + 2], core[2 * TIPS + 2];
+    float spin = 360.0f * hash01((unsigned)slot * 31u + 5u);
+    float size = 24.0f + 22.0f * sqrtf(k);
+    star[0] = core[0] = hit;
+    for (int i = 0; i <= 2 * TIPS; i++) {
+        float a = (spin - 180.0f * (float)i / (float)TIPS) * DEG2RAD;   /* 逆時針，raylib 才畫得出來 */
+        float jag = 0.8f + 0.4f * hash01((unsigned)slot * 31u + (unsigned)(i % (2 * TIPS)));
+        float r = (i % 2 == 0 ? size * jag : size * 0.55f);
+        star[i + 1] = (Vector2){ hit.x + cosf(a) * r, hit.y + sinf(a) * r };
+        core[i + 1] = (Vector2){ hit.x + cosf(a) * r * 0.55f, hit.y + sinf(a) * r * 0.55f };
+    }
+    DrawTriangleFan(star, 2 * TIPS + 2, Fade(body, fade));
+    DrawTriangleFan(core, 2 * TIPS + 2, Fade(RAYWHITE, fade));
+    if (k < 0.4f) DrawCircleV(hit, size * 0.35f, Fade(COIN_LIGHT, 1.0f - k / 0.4f));   /* 剛撞到時中間最亮 */
+
+    /* 火花：細長的線，往右上噴出再落下 */
+    for (int i = 0; i < 7; i++) {
+        unsigned n = (unsigned)slot * 97u + (unsigned)i * 7u;
+        float a = (-80.0f + 110.0f * hash01(n)) * DEG2RAD;
+        float speed = 260.0f + 260.0f * hash01(n + 1);
+        Vector2 v = { cosf(a) * speed, sinf(a) * speed + 900.0f * t };
+        Vector2 p = { hit.x + cosf(a) * speed * t, hit.y + sinf(a) * speed * t + 450.0f * t * t };
+        Vector2 tail = { p.x - v.x * 0.05f, p.y - v.y * 0.05f };
+        DrawLineEx(tail, p, 3.0f * fade + 1.0f, Fade(i % 3 == 0 ? body : COIN_LIGHT, fade));
+    }
+}
+
+/* 被 C 撞飛的障礙：後面拖著一道淡淡的白色軌跡，整組繞中心旋轉 */
 static void draw_knocked(const GameState *g, const Obstacle *o, int slot)
 {
+    float now = knock_time(o);
+    Color body = CHARACTERS[CHARACTER_C].color;
+
+    /* 軌跡：沿著飛過的拋物線往回取點，越舊越細越淡 */
+    enum { STEPS = 8 };
+    const float span = 0.12f;
+    float width = fminf(fminf(o->w, o->h), 40.0f) * 0.7f;
+    for (int i = 0; i < STEPS; i++) {
+        float t0 = now - span * (float)(i + 1) / STEPS, t1 = now - span * (float)i / STEPS;
+        if (t1 <= 0.0f) break;
+        if (t0 < 0.0f) t0 = 0.0f;
+        float k = (float)i / STEPS;
+        DrawLineEx(knock_center(o, now, t0), knock_center(o, now, t1), width * (1.0f - k) + 1.0f,
+                   Fade(RAYWHITE, 0.55f * (1.0f - k)));
+    }
+
     rlPushMatrix();
     rlTranslatef(o->x + o->w / 2.0f, o->y + o->h / 2.0f, 0.0f);
     rlRotatef(o->angle, 0.0f, 0.0f, 1.0f);
     draw_obstacle_shape(g, o, slot, -o->w / 2.0f, -o->h / 2.0f);
     rlPopMatrix();
+
+    draw_knock_hit(o, slot, now, body);
 }
 
 /* 上層道路：木棧道。木板的接縫只畫畫面裡的部分 */
@@ -899,7 +1293,6 @@ static void draw_ground(float d)
 
 /* ---- 玩家方塊的動畫：起跳拉長、空中傾斜、落地壓扁、揚起灰塵、跑步彈跳 ---- */
 
-static const Color DUST = { 238, 232, 216, 255 };
 
 /* 寬、高的倍數。起跳時一瞬間拉長變窄，很快收回；空中依速度微微拉長，最高點恢復原狀；
  * 落地時壓扁變寬，再稍微彈高一點才停下。落得越快壓得越扁 */
@@ -992,7 +1385,7 @@ static void draw_world(const GameState *g)
         if (o->knocked) {
             draw_knocked(g, o, i);
         } else if (o->shattered) {
-            draw_shatter(o, i, obstacle_color(o));
+            draw_shatter(o, i);
         } else {
             draw_obstacle_shape(g, o, i, o->x, o->y);
             if (o->type == OBSTACLE_WALL) draw_wall_key(g, o);
@@ -1016,6 +1409,7 @@ static void draw_world(const GameState *g)
     draw_dust(g);
     if (g->invincible_time > 0.0f && (int)(g->phase_time * 15.0f) % 2 == 0) body = Fade(body, 0.35f);
     draw_player_block(g, p, body);
+    if (game_skill_active(g) && !game_dashing(g)) draw_coin_orbit(g, p, true);   /* B 的金幣轉到前面 */
 
     Vector2 center = { p.x + p.w / 2.0f, p.y + p.h / 2.0f };
     if (g->shield_ready) {
@@ -1083,28 +1477,6 @@ static const Color LEAF_GOLD    = { 226, 178,  64, 255 };
 
 /* 選單畫面的動畫時間。切換選單畫面時不歸零，背景才不會跳回原處 */
 static float menu_clock;
-
-/* 圓角半徑換成 raylib 的 roundness */
-static float roundness(Rectangle r, float radius)
-{
-    return fminf(2.0f * radius / fminf(r.width, r.height), 1.0f);
-}
-
-static Rectangle grow(Rectangle r, float by)
-{
-    return (Rectangle){ r.x - by, r.y - by, r.width + 2.0f * by, r.height + 2.0f * by };
-}
-
-/* 一片葉子，(x, y) 是中心，angle 是角度 */
-static void draw_leaf(float x, float y, float angle, float size, Color color)
-{
-    rlPushMatrix();
-    rlTranslatef(x, y, 0.0f);
-    rlRotatef(angle, 0.0f, 0.0f, 1.0f);
-    DrawEllipseV((Vector2){ 0.0f, 0.0f }, 6.0f * size, 2.8f * size, color);
-    DrawLineEx((Vector2){ -6.5f * size, 0.0f }, (Vector2){ 5.0f * size, 0.0f }, 0.8f, ColorBrightness(color, -0.3f));
-    rlPopMatrix();
-}
 
 /* 飄落的葉子：位置全由時間算出來，往左下飄、左右搖擺 */
 static void draw_falling_leaves(float t)
@@ -1498,6 +1870,7 @@ static void draw_help(void)
         { { wall_key, NULL }, "Break a rock wall" },
         { { "P", "ESC" },    "Pause" },
         { { "F11", NULL },     "Fullscreen on / off" },
+        { { "M", NULL },     "Mute or unmute sound" },
     };
     static const char *tips[] = {
         "The distance is your score.",
@@ -1523,7 +1896,7 @@ static void draw_help(void)
 
     DrawText("CONTROLS", left, 110, 24, ACCENT);
     for (int i = 0; i < (int)(sizeof controls / sizeof controls[0]); i++) {
-        int y = 150 + i * 56;
+        int y = 150 + i * 50;      /* 6 個按鍵，行距 50 才放得進面板 */
         int x = draw_key(controls[i].keys[0], left, y);
         if (controls[i].keys[1]) x = draw_key(controls[i].keys[1], x, y);
         DrawText(controls[i].action, left + 160, y + 5, 20, INK);
@@ -1537,13 +1910,76 @@ static void draw_help(void)
     draw_footer("ESC or ENTER: back");
 }
 
-static void draw_overlay(const char *title, const char *detail, const char *note, const char *hint)
+/* 暫停、結束畫面的一列數字：左邊名稱，右邊數值；coin 為 true 時數值前面有金幣 */
+static void draw_stat_row(Rectangle r, const char *label, const char *value, bool coin)
 {
-    DrawRectangle(0, 130, LOGIC_WIDTH, 200, Fade(RAYWHITE, 0.9f));
-    text_center(title, 150, 60, INK);
-    text_center(detail, 222, 24, ACCENT);
-    if (note) text_center(note, 256, 20, PLANT);
-    if (hint) text_center(hint, 292, 20, INK);
+    draw_row(r, false);
+    DrawText(label, (int)r.x + 16, (int)(r.y + (r.height - 20.0f) / 2.0f), 20, MUTED);
+    int right = (int)(r.x + r.width) - 16;
+    text_right(value, right, (int)(r.y + (r.height - 26.0f) / 2.0f), 26, INK);
+    if (coin) draw_coin((float)(right - MeasureText(value, 26) - 16), r.y + r.height / 2.0f, 0.0f, 0.0f);
+}
+
+/* 「NEW BEST!」的金色標籤，會呼吸，兩邊有閃光 */
+static void draw_best_badge(float cy, float t)
+{
+    const char *text = "NEW BEST!";
+    float pulse = 0.5f + 0.5f * sinf(t * 6.0f);
+    float w = (float)MeasureText(text, 22) + 36.0f;
+    Rectangle r = { (LOGIC_WIDTH - w) / 2.0f, cy - 16.0f, w, 32.0f };
+    Rectangle glow = grow(r, 3.0f + 2.0f * pulse);
+    DrawRectangleRounded(glow, 1.0f, 12, Fade(COIN_LIGHT, 0.5f + 0.4f * pulse));
+    DrawRectangleRounded(r, 1.0f, 12, COIN);
+    DrawRectangleRoundedLinesEx(r, 1.0f, 12, 2.0f, COIN_EDGE);
+    text_center(text, (int)r.y + 6, 22, RAYWHITE);
+    /* 兩邊的四角星 */
+    for (int side = -1; side <= 1; side += 2) {
+        float s = 5.0f + 2.5f * (side < 0 ? pulse : 1.0f - pulse);
+        Vector2 c = { LOGIC_WIDTH / 2.0f + (float)side * (w / 2.0f + 16.0f), cy };
+        draw_sparkle(c, s, COIN);
+    }
+}
+
+/* 暫停與結束畫面：遊戲畫面變暗，中間彈出和選單一樣的圓角面板，裡面是本局的距離與金幣。
+ * best 時標題下面有「NEW BEST!」；note 是可以去解鎖角色的提示；hint 放在底部的牌子上 */
+static void draw_overlay(const GameState *g, const char *title, bool best, const char *note, const char *hint)
+{
+    const float w = 460.0f, row_h = 46.0f;
+    float t = g->phase_time;
+
+    /* 面板的高度依內容而定 */
+    float h = 82.0f + (best ? 44.0f : 0.0f) + 2.0f * (row_h + 10.0f) + (note ? 34.0f : 0.0f) + 12.0f;
+    Rectangle panel = { (LOGIC_WIDTH - w) / 2.0f, (GROUND_Y - h) / 2.0f + 10.0f, w, h };
+
+    DrawRectangle(0, 0, LOGIC_WIDTH, LOGIC_HEIGHT, Fade(BLACK, 0.4f * fminf(t / 0.15f, 1.0f)));
+
+    /* 彈出：從 85% 放大，稍微超過再回到原本大小 */
+    float k = fminf(t / 0.22f, 1.0f);
+    float pop = 1.0f + 2.2f * powf(k - 1.0f, 3.0f) + 1.2f * powf(k - 1.0f, 2.0f);
+    float scale = 0.85f + 0.15f * pop;
+    Vector2 mid = { panel.x + w / 2.0f, panel.y + h / 2.0f };
+    rlPushMatrix();
+    rlTranslatef(mid.x, mid.y, 0.0f);
+    rlScalef(scale, scale, 1.0f);
+    rlTranslatef(-mid.x, -mid.y, 0.0f);
+
+    draw_panel(panel);
+    float y = panel.y + 18.0f;
+    draw_title(title, (int)y, 50);
+    y += 64.0f;
+    if (best) {
+        draw_best_badge(y + 16.0f, t);
+        y += 44.0f;
+    }
+    Rectangle row = { panel.x + 24.0f, y, w - 48.0f, row_h };
+    draw_stat_row(row, "DISTANCE", TextFormat("%d m", g->score), false);
+    row.y += row_h + 10.0f;
+    draw_stat_row(row, "COINS", TextFormat("+%d", g->run_coins), true);
+    y = row.y + row_h + 10.0f;
+    if (note) text_center(note, (int)y + 6, 20, SELECT);
+
+    rlPopMatrix();
+    if (hint) draw_footer(hint);
 }
 
 /* 結束畫面：本局剛達到門檻、可以去解鎖的角色 */
@@ -1588,15 +2024,12 @@ void render_draw(const GameState *g)
     case PHASE_PAUSED:
         draw_world(g);
         draw_hud(g);
-        draw_overlay("PAUSED", TextFormat("%d m", g->score), NULL, "P or ENTER: resume     ESC: main menu");
+        draw_overlay(g, "PAUSED", false, NULL, "P or ENTER: resume     ESC: main menu");
         break;
     case PHASE_GAME_OVER:
         draw_world(g);
         draw_hud(g);
-        draw_overlay("GAME OVER",
-                     TextFormat(g->new_record ? "New best: %d m   Coins: +%d" : "%d m   Coins: +%d",
-                                g->score, g->run_coins),
-                     unlock_note(g),
+        draw_overlay(g, "GAME OVER", g->new_record, unlock_note(g),
                      /* 按鍵生效後才顯示，避免看到提示卻按了沒反應 */
                      g->phase_time >= RESTART_DELAY ? "SPACE or ENTER: retry     ESC: main menu" : NULL);
         break;
