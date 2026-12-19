@@ -1423,6 +1423,12 @@ static void draw_world(const GameState *g)
     }
 }
 
+static float roundness(Rectangle r, float radius);
+static Rectangle grow(Rectangle r, float by);
+static const Color PANEL;
+static const Color PANEL_EDGE;
+static const Color PANEL_LINE;
+
 /* 能量條，只有選用有技能的角色（B、C）時才顯示。集氣時顯示能量，發動後顯示剩餘時間。 */
 static void draw_skill_bar(const GameState *g)
 {
@@ -1431,16 +1437,79 @@ static void draw_skill_bar(const GameState *g)
     if (seconds <= 0.0f) return;
 
     const CharacterInfo *c = &CHARACTERS[who];
-    const int w = 220, h = 12, x = (LOGIC_WIDTH - w) / 2, y = 44;
-    bool  active = game_skill_active(g);
+    const int x = (LOGIC_WIDTH - 220) / 2, y = 48, w = 220, h = 14;
+    const float marker_size = 22.0f;
+    bool active = game_skill_active(g);
     float fill = active ? g->skill_time / seconds : g->skill_energy;
-    bool  blink = active && (int)(g->phase_time * 8.0f) % 2 == 0;
+    fill = fmaxf(0.0f, fminf(fill, 1.0f));
+    bool blink = (int)(g->phase_time * 8.0f) % 2 == 0;
+    Rectangle track = { (float)x, (float)y, (float)w, (float)h };
+    float track_round = roundness(track, h / 2.0f);
 
-    if (active) text_center(TextFormat("%s!", c->skill_name), 18, 20, blink ? ACCENT : INK);
-    else text_center(TextFormat("%s  %d%%", c->skill_name, (int)(g->skill_energy * 100.0f)), 20, 16, MUTED);
-    DrawRectangle(x - 2, y - 2, w + 4, h + 4, MUTED);
-    DrawRectangle(x, y, w, h, GROUND);
-    DrawRectangle(x, y, (int)((float)w * fill), h, blink ? Fade(c->color, 0.6f) : c->color);
+    if (active) {
+        text_center(TextFormat("%s!", c->skill_name), 18, 20, blink ? COIN_LIGHT : INK);
+    } else {
+        text_center(TextFormat("%s  %d%%", c->skill_name, (int)(g->skill_energy * 100.0f)),
+                    20, 16, MUTED);
+    }
+
+    if (!active && g->skill_energy > 0.9f) {
+        float pulse = 0.5f + 0.5f * sinf(g->phase_time * 8.0f);
+        Rectangle glow = grow(track, 2.0f + 2.0f * pulse);
+        DrawRectangleRounded(glow, roundness(glow, 10.0f), 8,
+                             Fade(c->color, 0.18f + 0.16f * pulse));
+    }
+
+    Rectangle frame = { (float)x - 3.0f, (float)y - 3.0f, (float)w + 6.0f, (float)h + 6.0f };
+    DrawRectangleRounded(frame, roundness(frame, 10.0f), 8, PANEL);
+    DrawRectangleRoundedLinesEx(grow(frame, -2.0f), roundness(grow(frame, -2.0f), 8.0f),
+                                8, 1.0f, PANEL_LINE);
+    DrawRectangleRoundedLinesEx(frame, roundness(frame, 10.0f), 8, 2.0f, PANEL_EDGE);
+    DrawRectangleRounded(track, track_round, 8, PANEL_LINE);
+
+    if (fill > 0.0f) {
+        Rectangle filled = { track.x, track.y, track.width * fill, track.height };
+        DrawRectangleRounded(filled, roundness(filled, h / 2.0f), 8,
+                             active && blink ? Fade(c->color, 0.72f) : c->color);
+        DrawLineEx((Vector2){ track.x + 5.0f, track.y + 2.0f },
+                   (Vector2){ fmaxf(track.x + 5.0f, track.x + filled.width - 5.0f), track.y + 2.0f },
+                   1.5f, Fade(WHITE, 0.55f));
+    }
+
+    for (int i = 1; i < 4; i++) {
+        float tick_x = track.x + track.width * (float)i / 4.0f;
+        DrawLineEx((Vector2){ tick_x, track.y + 3.0f },
+                   (Vector2){ tick_x, track.y + track.height - 3.0f },
+                   1.0f, Fade(PANEL_EDGE, 0.75f));
+    }
+
+    Rectangle marker = { frame.x - marker_size - 5.0f,
+                         frame.y + (frame.height - marker_size) / 2.0f,
+                         marker_size, marker_size };
+    DrawRectangleRounded(marker, roundness(marker, 5.0f), 4, PANEL);
+    DrawRectangleRounded((Rectangle){ marker.x + 2.0f, marker.y + 2.0f,
+                                      marker.width - 4.0f, marker.height - 4.0f },
+                         roundness(marker, 4.0f), 4, c->color);
+    DrawCircle((int)(marker.x + 8.0f), (int)(marker.y + 10.0f), 1.5f, WHITE);
+    DrawCircle((int)(marker.x + 15.0f), (int)(marker.y + 10.0f), 1.5f, WHITE);
+    DrawLineEx((Vector2){ marker.x + 8.0f, marker.y + 16.0f },
+               (Vector2){ marker.x + 15.0f, marker.y + 16.0f }, 1.0f, WHITE);
+    DrawRectangleRoundedLinesEx(marker, roundness(marker, 5.0f), 4, 1.5f, PANEL_EDGE);
+
+    if (fill > 0.0f) {
+        float tip_x = track.x + track.width * fill;
+        float pulse = 0.55f + 0.45f * sinf(g->phase_time * 18.0f);
+        if (active || (!active && g->skill_energy > 0.9f)) {
+            DrawCircleV((Vector2){ tip_x, track.y + track.height / 2.0f },
+                        3.0f + 1.5f * pulse, Fade(COIN_LIGHT, 0.45f + 0.55f * pulse));
+            DrawLineEx((Vector2){ tip_x - 2.0f, track.y - 2.0f },
+                       (Vector2){ tip_x + 2.0f, track.y - 6.0f }, 1.5f,
+                       Fade(COIN_LIGHT, pulse));
+            DrawLineEx((Vector2){ tip_x + 1.0f, track.y + 1.0f },
+                       (Vector2){ tip_x + 5.0f, track.y - 1.0f }, 1.0f,
+                       Fade(WHITE, pulse));
+        }
+    }
 }
 
 static void draw_hud(const GameState *g)
