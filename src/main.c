@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "game.h"
 #include "render.h"
+#include "save.h"
 
 #ifdef _WIN32
 /* windows.h 與 raylib.h 的名稱會衝突，所以只宣告需要的這一個函式 */
@@ -27,6 +28,7 @@ static void read_input(GameInput *in)
     in->menu_down_pressed |= IsKeyPressed(KEY_DOWN);
     in->confirm_pressed   |= space || IsKeyPressed(KEY_ENTER);
     in->wall_pressed      |= IsKeyPressed(WALL_KEY);  /* 字母鍵的代碼就是大寫字母的 ASCII 碼 */
+    in->reset_pressed     |= IsKeyPressed(RESET_KEY);
 
     in->jump_held = IsKeyDown(KEY_SPACE) || IsKeyDown(KEY_UP);
     in->duck_held = IsKeyDown(KEY_DOWN);
@@ -44,6 +46,12 @@ int main(void)
 
     static GameState game;
     game_init(&game, (uint32_t)time(NULL));
+
+    /* 讀回上次的進度。之後進度一有變化就寫入，但遊戲進行中不寫（金幣一直在變），
+       等這一局結束或暫停時才寫 */
+    const char *save_file = save_path();
+    save_load(save_file, &game.progress);
+    Progress saved = game.progress;
 
 #ifdef _WIN32
     /* 中文輸入法會攔下空白鍵與字母鍵，遊戲不需要打字，所以停用（只影響本程式）。
@@ -73,9 +81,18 @@ int main(void)
             accumulator -= TICK;
         }
 
+        if (game.phase != PHASE_PLAYING && !save_same(&game.progress, &saved)) {
+            save_store(save_file, &game.progress);
+            saved = game.progress;      /* 寫入失敗也不重試，等下一次變化，避免每一幀都寫 */
+        }
+
         audio_update(game_take_events(&game), game.phase);
         render_draw(&game);
     }
+
+    /* 遊戲中直接關掉視窗也算一局結束 */
+    game_close(&game);
+    if (!save_same(&game.progress, &saved)) save_store(save_file, &game.progress);
 
     audio_shutdown();
     render_shutdown();

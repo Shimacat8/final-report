@@ -974,9 +974,34 @@ static void update_menu(GameState *g, const GameInput *in)
         for (int id = 0; id < ACCESSORY_COUNT; id++) g->buy_fade[id] = 0.0f;
         set_phase(g, PHASE_SHOP);
         break;
-    case MENU_HELP:      set_phase(g, PHASE_HELP); break;
+    case MENU_HELP:
+        g->reset_armed = false;
+        g->reset_notice = 0.0f;
+        set_phase(g, PHASE_HELP);
+        break;
     case MENU_QUIT:      g->quit_requested = true; break;
     case MENU_COUNT:     break;
+    }
+}
+
+/* 操作說明頁：按一次重設鍵要求確認，再按一次才重設；確認時按 ESC 或 Enter 取消 */
+static void update_help(GameState *g, const GameInput *in, float dt)
+{
+    g->reset_notice = fmaxf(g->reset_notice - dt, 0.0f);
+
+    if (in->reset_pressed) {
+        if (g->reset_armed) {
+            g->progress = game_new_progress();
+            g->reset_armed = false;
+            g->reset_notice = RESET_NOTICE_SECONDS;
+            g->events |= EVENT_RESET;
+        } else {
+            g->reset_armed = true;
+            g->reset_notice = 0.0f;
+        }
+    } else if (in->back_pressed || in->confirm_pressed) {
+        if (g->reset_armed) g->reset_armed = false;
+        else set_phase(g, PHASE_MENU);
     }
 }
 
@@ -1001,14 +1026,27 @@ static void update_game_over(GameState *g, const GameInput *in)
 
 /* ---------- 對外函式 ---------- */
 
+Progress game_new_progress(void)
+{
+    return (Progress){ .characters_unlocked = 1u << CHARACTER_A, .character_selected = CHARACTER_A,
+                       .accessory_selected = ACCESSORY_NONE };
+}
+
+void game_close(GameState *g)
+{
+    if (g->phase == PHASE_PLAYING || g->phase == PHASE_PAUSED) {
+        record_score(g);
+        set_phase(g, PHASE_MENU);
+    }
+}
+
 void game_init(GameState *g, uint32_t seed)
 {
     *g = (GameState){0};
     g->phase = PHASE_MENU;
     g->player = new_player();
     g->speed = SPEED_START;
-    g->progress.characters_unlocked = 1u << CHARACTER_A;
-    g->progress.accessory_selected = ACCESSORY_NONE;
+    g->progress = game_new_progress();
     g->rng = seed != 0 ? seed : 1;  /* xorshift 的狀態不能是 0 */
 }
 
@@ -1031,9 +1069,7 @@ void game_update(GameState *g, const GameInput *in, float dt)
         if (in->back_pressed) set_phase(g, PHASE_MENU);
         else shop_accessory_update(g, in);
         break;
-    case PHASE_HELP:
-        if (in->back_pressed || in->confirm_pressed) set_phase(g, PHASE_MENU);
-        break;
+    case PHASE_HELP:      update_help(g, in, dt); break;
     }
 }
 

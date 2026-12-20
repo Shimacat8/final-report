@@ -2032,7 +2032,31 @@ static int draw_key(const char *name, int x, int y)
     return x + w + 8;
 }
 
-static void draw_help(void)
+/* 操作說明頁按了一次重設鍵：畫面變暗，中間的面板請玩家再按一次確認 */
+static void draw_reset_confirm(void)
+{
+    DrawRectangle(0, 0, LOGIC_WIDTH, LOGIC_HEIGHT, Fade(BLACK, 0.45f));
+    Rectangle box = { 230.0f, 160.0f, 500.0f, 190.0f };
+    draw_panel(box);
+    text_center("RESET ALL PROGRESS?", 188, 32, MAGNET);
+    text_center("Best distance, coins, characters", 240, 20, INK);
+    text_center("and headbands will all be cleared.", 266, 20, INK);
+    text_center("This can't be undone.", 300, 20, MUTED);
+}
+
+/* 剛重設完：中間一個提示牌，最後 0.3 秒淡出 */
+static void draw_reset_notice(float left)
+{
+    float alpha = fminf(left / 0.3f, 1.0f);
+    const char *text = "Progress reset";
+    float w = (float)MeasureText(text, 26) + 60.0f;
+    Rectangle r = { (LOGIC_WIDTH - w) / 2.0f, 246.0f, w, 48.0f };
+    DrawRectangleRounded((Rectangle){ r.x + 3.0f, r.y + 4.0f, r.width, r.height }, 1.0f, 12, Fade(BLACK, 0.2f * alpha));
+    DrawRectangleRounded(r, 1.0f, 12, Fade(PANEL_EDGE, 0.95f * alpha));
+    text_center_in(text, r, 26, Fade(RAYWHITE, alpha));
+}
+
+static void draw_help(const GameState *g)
 {
     static const char wall_key[] = { WALL_KEY, '\0' };
     static const struct {
@@ -2081,7 +2105,13 @@ static void draw_help(void)
         DrawText(tips[i], right, 150 + i * 24, 18, INK);
     }
 
-    draw_footer("ESC or ENTER: back");
+    if (g->reset_armed) {
+        draw_reset_confirm();
+        draw_footer(TextFormat("%c again: reset     ESC: cancel", RESET_KEY));
+    } else {
+        draw_footer(TextFormat("ESC or ENTER: back     %c: reset progress", RESET_KEY));
+    }
+    if (g->reset_notice > 0.0f) draw_reset_notice(g->reset_notice);
 }
 
 /* 暫停、結束畫面的一列數字：左邊名稱，右邊數值；coin 為 true 時數值前面有金幣 */
@@ -2190,7 +2220,7 @@ void render_draw(const GameState *g)
     case PHASE_MENU:      draw_menu(g); break;
     case PHASE_CHARACTER: draw_characters(g); break;
     case PHASE_SHOP:      draw_shop(g); break;
-    case PHASE_HELP:      draw_help(); break;
+    case PHASE_HELP:      draw_help(g); break;
     case PHASE_PLAYING:
         draw_world(g);
         draw_hud(g);

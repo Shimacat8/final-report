@@ -86,6 +86,7 @@ void audio_update(unsigned events, GamePhase phase)
     if (events & EVENT_SKILL) PlaySound(s_skill);
     if (events & EVENT_KNOCK) PlaySound(s_knock);
     if (events & EVENT_SHATTER) PlaySound(s_shatter);
+    if (events & EVENT_RESET) PlaySound(s_shatter);   /* 重設進度：進度「碎掉」 */
     /* 每 100 公尺的 EVENT_MILESTONE 不播音效，只有分數閃爍 */
     if (events & EVENT_DEATH) {
         PlaySound(s_death);
