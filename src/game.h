@@ -30,6 +30,7 @@ typedef struct {
     bool menu_down_pressed;
     bool confirm_pressed;
     bool wall_pressed;      /* 破牆鍵 WALL_KEY */
+    bool reset_pressed;     /* 重設進度鍵 RESET_KEY，只在操作說明頁有用 */
 } GameInput;
 
 /* 事件用位元旗標，可同時發生多個 */
@@ -47,7 +48,8 @@ enum {
     EVENT_SKILL     = 1 << 10,  /* 能量集滿，自動發動角色技能 */
     EVENT_UNLOCK    = 1 << 11,  /* 在角色畫面按下解鎖 */
     EVENT_KNOCK     = 1 << 12,  /* C 衝刺時撞飛障礙 */
-    EVENT_SHATTER   = 1 << 13   /* 障礙變成金幣，炸成粒子 */
+    EVENT_SHATTER   = 1 << 13,  /* 障礙變成金幣，炸成粒子 */
+    EVENT_RESET     = 1 << 14   /* 在操作說明頁重設了進度 */
 };
 
 typedef enum { CHARACTER_A, CHARACTER_B, CHARACTER_C, CHARACTER_COUNT } CharacterId;
@@ -63,7 +65,7 @@ typedef enum {
 
 #define ACCESSORY_NONE  (-1)    /* 沒戴配件 */
 
-/* 重玩時保留的資料。不存檔，關閉遊戲就歸零。 */
+/* 重玩時保留的資料，由 save.c 存檔，下次開啟遊戲時讀回來。 */
 typedef struct {
     int         high_score;             /* 公尺 */
     int         coins;
@@ -175,6 +177,8 @@ typedef struct {
     float     unlock_fade[CHARACTER_COUNT];  /* 剛解鎖的角色，遮罩和鎖還要多少秒淡出完 */
     int       accessory_cursor; /* 造型商店目前預覽的配件，AccessoryId */
     float     buy_fade[ACCESSORY_COUNT];  /* 剛買下的配件，列表的遮罩還要多少秒淡出完 */
+    bool      reset_armed;      /* 操作說明頁按了一次重設鍵，正在等確認 */
+    float     reset_notice;     /* 剛重設完，「Progress reset」提示還要顯示多少秒 */
     bool      quit_requested;   /* 玩家選了結束遊戲，由 main.c 關閉視窗 */
     uint32_t  rng;              /* 亂數狀態，相同種子會得到相同結果 */
     unsigned  events;
@@ -182,6 +186,12 @@ typedef struct {
 
 /* 程式啟動時呼叫一次，停在主畫面。seed 可為任意值。 */
 void game_init(GameState *g, uint32_t seed);
+
+/* 全新的進度：只有角色 A、沒有金幣與配件。重設進度和讀不到存檔時用。 */
+Progress game_new_progress(void);
+
+/* 關閉遊戲前呼叫：遊戲進行中或暫停時，當作這一局結束，更新最高分。 */
+void game_close(GameState *g);
 
 /* 推進一步，dt 固定傳入 TICK。 */
 void game_update(GameState *g, const GameInput *in, float dt);

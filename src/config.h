@@ -131,6 +131,10 @@
 #define UNLOCK_METERS_C         1500
 #define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖角色、買下配件時遮罩淡出的秒數 */
 
+/* 存檔：%APPDATA%\Runner\save.txt。操作說明頁按兩次 RESET_KEY 重設進度 */
+#define RESET_KEY               'R'     /* 只能用大寫字母，同 WALL_KEY */
+#define RESET_NOTICE_SECONDS    1.5f    /* 重設後「Progress reset」顯示的秒數 */
+
 /* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
 #define SKILL_ENERGY_METERS     600     /* 跑多遠能量集滿，技能期間不累積 */
 #define SKILL_B_SECONDS         5.0f    /* B：畫面上的障礙變成金幣 */

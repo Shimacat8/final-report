@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "save.h"
 #include "shop.h"
 
 static int checks, failures;
@@ -1794,6 +1795,178 @@ static void test_bot_with_skills(void)
     }
 }
 
+/* ---------- 存檔 ---------- */
+
+#define SAVE_TEST_FILE "build/test_save.txt"
+
+static void write_text(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    fputs(text, f);
+    fclose(f);
+}
+
+static bool file_exists(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+/* 寫入再讀回來相同，不留下暫存檔；覆蓋舊檔也可以 */
+static void test_save_round_trip(void)
+{
+    Progress p = {
+        .high_score = 2345, .coins = 678,
+        .characters_unlocked = (1u << CHARACTER_A) | (1u << CHARACTER_C), .character_selected = CHARACTER_C,
+        .accessories_unlocked = (1u << ACCESSORY_RED) | (1u << ACCESSORY_BLACK), .accessory_selected = ACCESSORY_BLACK,
+    };
+    remove(SAVE_TEST_FILE);
+    CHECK(save_store(SAVE_TEST_FILE, &p));
+    Progress back;
+    CHECK(save_load(SAVE_TEST_FILE, &back) && save_same(&p, &back));
+    CHECK(!file_exists(SAVE_TEST_FILE ".tmp"));
+
+    p.coins = 1;
+    p.accessory_selected = ACCESSORY_NONE;
+    CHECK(save_store(SAVE_TEST_FILE, &p));
+    CHECK(save_load(SAVE_TEST_FILE, &back) && save_same(&p, &back));
+
+    Progress fresh = game_new_progress();
+    CHECK(save_store(SAVE_TEST_FILE, &fresh));
+    CHECK(save_load(SAVE_TEST_FILE, &back) && save_same(&fresh, &back));
+    remove(SAVE_TEST_FILE);
+}
+
+/* 沒有存檔或檔案壞掉時，用全新的進度 */
+static void test_save_missing_or_broken(void)
+{
+    Progress fresh = game_new_progress(), p;
+    remove(SAVE_TEST_FILE);
+    p.coins = 99;
+    CHECK(!save_load(SAVE_TEST_FILE, &p) && save_same(&p, &fresh));
+
+    const char *broken[] = { "", "hello\ncoins 50\n", "RUNNER_SAVE x\ncoins 50\n", "coins 50\nRUNNER_SAVE 1\n" };
+    for (int i = 0; i < 4; i++) {
+        write_text(SAVE_TEST_FILE, broken[i]);
+        p.coins = 99;
+        CHECK(!save_load(SAVE_TEST_FILE, &p) && save_same(&p, &fresh));
+    }
+
+    /* 讀不懂的行略過，缺少的值用預設值，太大的數字不採用 */
+    write_text(SAVE_TEST_FILE, "RUNNER_SAVE 1\ncoins 40\ngarbage\nfuture_field 3\nhigh_score\n"
+                               "high_score 99999999999\n\n");
+    CHECK(save_load(SAVE_TEST_FILE, &p));
+    CHECK(p.coins == 40 && p.high_score == 0 && p.characters_unlocked == fresh.characters_unlocked &&
+          p.character_selected == CHARACTER_A && p.accessory_selected == ACCESSORY_NONE);
+
+    /* 之後的版本多了欄位，這一版仍讀得到認得的值 */
+    write_text(SAVE_TEST_FILE, "RUNNER_SAVE 7\nhigh_score 800\nnew_thing 5\n");
+    CHECK(save_load(SAVE_TEST_FILE, &p) && p.high_score == 800);
+    remove(SAVE_TEST_FILE);
+}
+
+/* 不合理的值會被修正 */
+static void test_save_fix(void)
+{
+    write_text(SAVE_TEST_FILE, "RUNNER_SAVE 1\nhigh_score -5\ncoins -20\ncharacters_unlocked 252\n"
+                               "character_selected 1\naccessories_unlocked -1\naccessory_selected 9\n");
+    Progress p;
+    CHECK(save_load(SAVE_TEST_FILE, &p));
+    CHECK(p.high_score == 0 && p.coins == 0);
+    CHECK(p.characters_unlocked == ((1u << CHARACTER_A) | (1u << CHARACTER_C)));     /* 252 只留下 C，再補上 A */
+    CHECK(p.character_selected == CHARACTER_A);                                       /* B 沒解鎖，不能選用 */
+    CHECK(p.accessories_unlocked == (1u << ACCESSORY_COUNT) - 1u);
+    CHECK(p.accessory_selected == ACCESSORY_NONE);
+    remove(SAVE_TEST_FILE);
+
+    p = (Progress){ .characters_unlocked = 1u << CHARACTER_B, .character_selected = (CharacterId)7,
+                    .accessories_unlocked = 1u << ACCESSORY_PURPLE, .accessory_selected = ACCESSORY_RED };
+    save_fix(&p);
+    CHECK(p.characters_unlocked == ((1u << CHARACTER_A) | (1u << CHARACTER_B)) && p.character_selected == CHARACTER_A);
+    CHECK(p.accessory_selected == ACCESSORY_NONE);
+    p.accessory_selected = ACCESSORY_PURPLE;
+    p.character_selected = CHARACTER_B;
+    save_fix(&p);
+    CHECK(p.accessory_selected == ACCESSORY_PURPLE && p.character_selected == CHARACTER_B);   /* 合理的不變 */
+}
+
+/* 操作說明頁：按一次重設鍵要確認，再按一次才重設；取消、離開都不會重設 */
+static void test_reset_progress(void)
+{
+    static const GameInput RESET = { .reset_pressed = true };
+    GameState g;
+    game_init(&g, 1);
+    Progress rich = { .high_score = 1600, .coins = 300,
+                      .characters_unlocked = (1u << CHARACTER_COUNT) - 1u, .character_selected = CHARACTER_B,
+                      .accessories_unlocked = 1u << ACCESSORY_YELLOW, .accessory_selected = ACCESSORY_YELLOW };
+    g.progress = rich;
+    Progress fresh = game_new_progress();
+
+    step(&g, RESET);                            /* 主畫面按了沒用 */
+    CHECK(g.phase == PHASE_MENU && save_same(&g.progress, &rich));
+
+    g.menu_cursor = MENU_HELP;
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_HELP && !g.reset_armed);
+
+    step(&g, RESET);
+    CHECK(g.reset_armed && save_same(&g.progress, &rich));
+    step(&g, BACK);                             /* ESC 取消，留在這頁 */
+    CHECK(g.phase == PHASE_HELP && !g.reset_armed && save_same(&g.progress, &rich));
+    step(&g, RESET);
+    step(&g, CONFIRM);                          /* Enter 也是取消 */
+    CHECK(g.phase == PHASE_HELP && !g.reset_armed && save_same(&g.progress, &rich));
+    step(&g, NONE);
+    CHECK(!g.reset_armed);
+
+    step(&g, RESET);
+    step(&g, NONE);
+    step(&g, RESET);
+    CHECK(save_same(&g.progress, &fresh) && !g.reset_armed && g.reset_notice > 0.0f);
+    CHECK(game_take_events(&g) & EVENT_RESET);
+    steps(&g, NONE, (int)(RESET_NOTICE_SECONDS / TICK) + 2);
+    CHECK(g.reset_notice == 0.0f && g.phase == PHASE_HELP);
+
+    /* 取消後離開，下次進來不會還在等確認 */
+    g.progress = rich;
+    step(&g, RESET);
+    CHECK(g.reset_armed);
+    step(&g, BACK);                             /* 先取消 */
+    step(&g, BACK);                             /* 再回主畫面 */
+    CHECK(g.phase == PHASE_MENU);
+    g.reset_armed = true;                       /* 就算還留著，進入這頁時也會清掉 */
+    step(&g, CONFIRM);
+    CHECK(g.phase == PHASE_HELP && !g.reset_armed);
+    step(&g, RESET);
+    CHECK(save_same(&g.progress, &rich));
+}
+
+/* 遊戲中直接關閉也算一局結束；在選單關閉不影響進度 */
+static void test_close_records_score(void)
+{
+    GameState g = new_run(1);
+    clear_world(&g);
+    steps(&g, NONE, 60 * 5);
+    int score = g.score;
+    CHECK(score > 0 && g.progress.high_score == 0);
+    game_close(&g);
+    CHECK(g.progress.high_score == score && g.phase == PHASE_MENU);
+
+    g = new_run(2);
+    clear_world(&g);
+    steps(&g, NONE, 60 * 3);
+    step(&g, PAUSE);
+    CHECK(g.phase == PHASE_PAUSED);
+    score = g.score;
+    game_close(&g);
+    CHECK(g.progress.high_score == score);
+
+    Progress before = g.progress;
+    game_close(&g);
+    CHECK(save_same(&g.progress, &before) && g.phase == PHASE_MENU);
+}
+
 int main(void)
 {
     test_init();
@@ -1833,6 +2006,11 @@ int main(void)
     test_spawn_rules();
     test_bot_survives();
     test_bot_with_skills();
+    test_save_round_trip();
+    test_save_missing_or_broken();
+    test_save_fix();
+    test_reset_progress();
+    test_close_records_score();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
