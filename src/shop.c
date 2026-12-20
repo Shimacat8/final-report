@@ -1,10 +1,10 @@
 #include "shop.h"
 
-int shop_unlock_meters(CharacterId id)
+int shop_unlock_meters(const GameState *g, CharacterId id)
 {
     switch (id) {
-    case CHARACTER_B: return UNLOCK_METERS_B;
-    case CHARACTER_C: return UNLOCK_METERS_C;
+    case CHARACTER_B: return g->settings.unlock_meters_b;
+    case CHARACTER_C: return g->settings.unlock_meters_c;
     default:          return 0;
     }
 }
@@ -12,13 +12,13 @@ int shop_unlock_meters(CharacterId id)
 bool shop_can_unlock(const GameState *g, CharacterId id)
 {
     if (g->progress.characters_unlocked & (1u << id)) return false;
-    return g->progress.high_score >= shop_unlock_meters(id);
+    return g->progress.high_score >= shop_unlock_meters(g, id);
 }
 
 void shop_note_unlockable(GameState *g, int old_best)
 {
     for (int id = 0; id < CHARACTER_COUNT; id++) {
-        int meters = shop_unlock_meters((CharacterId)id);
+        int meters = shop_unlock_meters(g, (CharacterId)id);
         if (old_best >= meters) continue;   /* 之前就達到了，已經提示過 */
         if (shop_can_unlock(g, (CharacterId)id)) g->new_unlocks |= 1u << id;
     }

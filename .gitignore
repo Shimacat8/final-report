@@ -2,3 +2,6 @@
 build/
 *.exe
 *.dll
+
+# 執行遊戲時自動建立的設定檔
+settings.txt

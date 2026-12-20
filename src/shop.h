@@ -8,7 +8,7 @@
 void shop_character_update(GameState *g, const GameInput *in);
 
 /* 解鎖角色要在單局跑到的公尺數，A 為 0。 */
-int shop_unlock_meters(CharacterId id);
+int shop_unlock_meters(const GameState *g, CharacterId id);
 
 /* 還沒解鎖、但最高分已達到門檻，在角色畫面按 Enter 就能解鎖。 */
 bool shop_can_unlock(const GameState *g, CharacterId id);

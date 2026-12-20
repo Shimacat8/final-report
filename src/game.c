@@ -654,7 +654,7 @@ static void spawn(GameState *g, float x)
     } else if (g->score >= TRAP_MIN_METERS && rng_float(g) < TRAP_CHANCE && !magnet_on(g)) {
         /* 磁鐵會吸走預告的金幣，所以期間不放陷阱 */
         spawn_trap(g, x);
-    } else if (g->score >= WALL_MIN_METERS && rng_float(g) < WALL_CHANCE) {
+    } else if (g->score >= g->settings.wall_min_meters && rng_float(g) < g->settings.wall_chance) {
         spawn_wall(g, x);
     } else {
         spawn_single(g, x);
@@ -887,7 +887,7 @@ static void update_skill(GameState *g, float moved, float dt)
         return;
     }
 
-    g->skill_energy += moved / (SKILL_ENERGY_METERS * PX_PER_METER);
+    g->skill_energy += moved / ((float)g->settings.skill_energy_meters * PX_PER_METER);
     if (g->skill_energy < 1.0f) return;
     g->skill_energy = 0.0f;
     g->skill_time = game_skill_seconds(who);
@@ -1026,6 +1026,13 @@ static void update_game_over(GameState *g, const GameInput *in)
 
 /* ---------- 對外函式 ---------- */
 
+Settings game_default_settings(void)
+{
+    return (Settings){ .unlock_meters_b = UNLOCK_METERS_B, .unlock_meters_c = UNLOCK_METERS_C,
+                       .skill_energy_meters = SKILL_ENERGY_METERS, .wall_min_meters = WALL_MIN_METERS,
+                       .wall_chance = WALL_CHANCE };
+}
+
 Progress game_new_progress(void)
 {
     return (Progress){ .characters_unlocked = 1u << CHARACTER_A, .character_selected = CHARACTER_A,
@@ -1047,6 +1054,7 @@ void game_init(GameState *g, uint32_t seed)
     g->player = new_player();
     g->speed = SPEED_START;
     g->progress = game_new_progress();
+    g->settings = game_default_settings();
     g->rng = seed != 0 ? seed : 1;  /* xorshift 的狀態不能是 0 */
 }
 

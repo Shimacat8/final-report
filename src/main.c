@@ -9,6 +9,7 @@
 #include "game.h"
 #include "render.h"
 #include "save.h"
+#include "settings.h"
 
 #ifdef _WIN32
 /* windows.h 與 raylib.h 的名稱會衝突，所以只宣告需要的這一個函式 */
@@ -46,6 +47,9 @@ int main(void)
 
     static GameState game;
     game_init(&game, (uint32_t)time(NULL));
+
+    /* 遊戲資料夾裡的 settings.txt：沒有就建立一份預設的，方便玩家用記事本修改 */
+    if (!settings_load(SETTINGS_FILE, &game.settings)) settings_store(SETTINGS_FILE, &game.settings);
 
     /* 讀回上次的進度。之後進度一有變化就寫入，但遊戲進行中不寫（金幣一直在變），
        等這一局結束或暫停時才寫 */

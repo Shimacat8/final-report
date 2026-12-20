@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "save.h"
+#include "settings.h"
 #include "shop.h"
 
 static int checks, failures;
@@ -1295,7 +1296,7 @@ static void test_unlock_characters(void)
     CHECK(g.phase == PHASE_MENU && shop_can_unlock(&g, CHARACTER_B));
     CHECK(g.progress.characters_unlocked == (1u << CHARACTER_A));
 
-    CHECK(shop_unlock_meters(CHARACTER_A) == 0 && shop_unlock_meters(CHARACTER_C) == UNLOCK_METERS_C);
+    CHECK(shop_unlock_meters(&g, CHARACTER_A) == 0 && shop_unlock_meters(&g, CHARACTER_C) == UNLOCK_METERS_C);
     CHECK(UNLOCK_METERS_B < UNLOCK_METERS_C);
 }
 
@@ -1967,6 +1968,119 @@ static void test_close_records_score(void)
     CHECK(save_same(&g.progress, &before) && g.phase == PHASE_MENU);
 }
 
+/* ---------- 設定檔 ---------- */
+
+#define SETTINGS_TEST_FILE "build/test_settings.txt"
+
+static bool settings_equal(const Settings *a, const Settings *b)
+{
+    return a->unlock_meters_b == b->unlock_meters_b && a->unlock_meters_c == b->unlock_meters_c &&
+           a->skill_energy_meters == b->skill_energy_meters && a->wall_min_meters == b->wall_min_meters &&
+           fabsf(a->wall_chance - b->wall_chance) < 1e-5f;
+}
+
+/* 預設值等於 config.h；寫出再讀回相同；沒有檔案時用預設值 */
+static void test_settings_file(void)
+{
+    Settings d = game_default_settings(), s;
+    CHECK(d.unlock_meters_b == UNLOCK_METERS_B && d.unlock_meters_c == UNLOCK_METERS_C &&
+          d.skill_energy_meters == SKILL_ENERGY_METERS && d.wall_min_meters == WALL_MIN_METERS &&
+          d.wall_chance == WALL_CHANCE);
+    GameState g;
+    game_init(&g, 1);
+    CHECK(settings_equal(&g.settings, &d));
+
+    remove(SETTINGS_TEST_FILE);
+    s.unlock_meters_b = 5;
+    CHECK(!settings_load(SETTINGS_TEST_FILE, &s) && settings_equal(&s, &d));
+
+    CHECK(settings_store(SETTINGS_TEST_FILE, &d));
+    CHECK(settings_load(SETTINGS_TEST_FILE, &s) && settings_equal(&s, &d));
+
+    Settings custom = { .unlock_meters_b = 30, .unlock_meters_c = 2500, .skill_energy_meters = 120,
+                        .wall_min_meters = 0, .wall_chance = 0.35f };
+    CHECK(settings_store(SETTINGS_TEST_FILE, &custom));
+    CHECK(settings_load(SETTINGS_TEST_FILE, &s) && settings_equal(&s, &custom));
+
+    /* 說明、空行、讀不懂的行略過，缺少的用預設值；小數的距離四捨五入 */
+    write_text(SETTINGS_TEST_FILE, "# comment unlock_meters_b 1\n\nunlock_meters_c 900.6\nwall_chance\nhello world\n"
+                                   "skill_energy_meters abc\nwall_chance 0.5\n");
+    CHECK(settings_load(SETTINGS_TEST_FILE, &s));
+    CHECK(s.unlock_meters_b == UNLOCK_METERS_B && s.unlock_meters_c == 901 &&
+          s.skill_energy_meters == SKILL_ENERGY_METERS && s.wall_min_meters == WALL_MIN_METERS && s.wall_chance == 0.5f);
+
+    /* 超出範圍的改成最接近的合理值 */
+    write_text(SETTINGS_TEST_FILE, "unlock_meters_b -10\nunlock_meters_c 1e30\nskill_energy_meters 3\n"
+                                   "wall_min_meters -1\nwall_chance 7\n");
+    CHECK(settings_load(SETTINGS_TEST_FILE, &s));
+    CHECK(s.unlock_meters_b == 0 && s.unlock_meters_c == 100000 && s.skill_energy_meters == 50 &&
+          s.wall_min_meters == 0 && s.wall_chance == 1.0f);
+    write_text(SETTINGS_TEST_FILE, "wall_chance -0.2\nskill_energy_meters nan\n");
+    CHECK(settings_load(SETTINGS_TEST_FILE, &s) && s.wall_chance == 0.0f && s.skill_energy_meters == SKILL_ENERGY_METERS);
+    remove(SETTINGS_TEST_FILE);
+}
+
+/* 遊戲照設定檔的值：解鎖距離、技能距離、牆壁 */
+static void test_settings_used(void)
+{
+    /* 解鎖距離 */
+    GameState g;
+    game_init(&g, 1);
+    g.settings.unlock_meters_b = 40;
+    g.settings.unlock_meters_c = 60;
+    CHECK(shop_unlock_meters(&g, CHARACTER_B) == 40 && shop_unlock_meters(&g, CHARACTER_C) == 60);
+    step(&g, CONFIRM);
+    run_to(&g, 45);
+    CHECK(g.new_unlocks == (1u << CHARACTER_B) && shop_can_unlock(&g, CHARACTER_B) && !shop_can_unlock(&g, CHARACTER_C));
+
+    /* 技能距離 */
+    for (CharacterId who = CHARACTER_B; who <= CHARACTER_C; who++) {
+        game_init(&g, 1);
+        g.settings.skill_energy_meters = 120;
+        g.progress.characters_unlocked |= 1u << who;
+        g.progress.character_selected = who;
+        step(&g, CONFIRM);
+        clear_world(&g);
+        game_take_events(&g);
+        float start = g.distance;
+        while (!(game_take_events(&g) & EVENT_SKILL) && g.score < 1000) step(&g, NONE);
+        CHECK(fabsf((g.distance - start) / PX_PER_METER - 120.0f) < 1.0f);
+    }
+
+    /* 牆壁：機率 0 就不出現；從 0 公尺起、機率 1 時很早就出現，自動玩家照樣躲得過 */
+    int walls = 0, early = 0, deaths = 0;
+    for (uint32_t seed = 1; seed <= 20; seed++) {
+        game_init(&g, seed);
+        g.settings.wall_chance = 0.0f;
+        step(&g, CONFIRM);
+        for (int i = 0; i < 60 * 120 && g.phase == PHASE_PLAYING; i++) {
+            step(&g, bot(&g, (Route)(seed % ROUTE_COUNT)));
+            for (int k = 0; k < MAX_OBSTACLES; k++) walls += g.obstacles[k].active && g.obstacles[k].type == OBSTACLE_WALL;
+        }
+        deaths += g.phase != PHASE_PLAYING;
+    }
+    CHECK(walls == 0 && deaths == 0);
+
+    for (uint32_t seed = 1; seed <= 20; seed++) {
+        game_init(&g, seed);
+        g.settings.wall_min_meters = 0;
+        g.settings.wall_chance = 1.0f;
+        step(&g, CONFIRM);
+        bool seen_early = false;
+        for (int i = 0; i < 60 * 120 && g.phase == PHASE_PLAYING; i++) {
+            step(&g, bot(&g, (Route)(seed % ROUTE_COUNT)));
+            for (int k = 0; k < MAX_OBSTACLES; k++)
+                if (g.obstacles[k].active && g.obstacles[k].type == OBSTACLE_WALL && g.score < 100) seen_early = true;
+        }
+        early += seen_early;
+        if (g.phase != PHASE_PLAYING) {
+            deaths++;
+            printf("bot died with walls everywhere: seed %u at %d m\n", (unsigned)seed, g.score);
+        }
+    }
+    CHECK(early == 20 && deaths == 0);
+}
+
 int main(void)
 {
     test_init();
@@ -2011,6 +2125,8 @@ int main(void)
     test_save_fix();
     test_reset_progress();
     test_close_records_score();
+    test_settings_file();
+    test_settings_used();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;

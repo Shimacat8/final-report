@@ -82,8 +82,8 @@
 
 /* 牆壁：從畫面頂端到地面，跳不過也蹲不過，出現在畫面上後按 WALL_KEY 就能破牆。
  * 只在一般地面出現，不計入三類障礙的比例。 */
-#define WALL_MIN_METERS         250
-#define WALL_CHANCE             0.1f    /* 不是道路與陷阱時，改成牆壁的機率 */
+#define WALL_MIN_METERS         250     /* 預設值，settings.txt 可以改 */
+#define WALL_CHANCE             0.1f    /* 不是道路與陷阱時，改成牆壁的機率。預設值，settings.txt 可以改 */
 #define WALL_W                  48.0f
 #define WALL_KEY                'F'     /* 只能用大寫字母，main.c 直接當成 raylib 的按鍵代碼 */
 #define FIRST_SPAWN_DISTANCE    200.0f  /* 開局多留的空地 */
@@ -126,7 +126,7 @@
 #define SHIELD_INVINCIBLE       1.0f    /* 護盾擋下碰撞後的無敵秒數 */
 #define SHIELD_POP_SECONDS      0.32f   /* 撿到護盾後泡泡彈入的動畫時間 */
 
-/* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖 */
+/* 角色：單局跑到這個距離後，可以在角色畫面按下解鎖。預設值，settings.txt 可以改 */
 #define UNLOCK_METERS_B         800
 #define UNLOCK_METERS_C         1500
 #define UNLOCK_FADE_SECONDS     0.6f    /* 解鎖角色、買下配件時遮罩淡出的秒數 */
@@ -136,7 +136,7 @@
 #define RESET_NOTICE_SECONDS    1.5f    /* 重設後「Progress reset」顯示的秒數 */
 
 /* 技能：B、C 跑步累積能量，集滿自動發動，期間同時有磁鐵效果 */
-#define SKILL_ENERGY_METERS     600     /* 跑多遠能量集滿，技能期間不累積 */
+#define SKILL_ENERGY_METERS     600     /* 跑多遠能量集滿，技能期間不累積。預設值，settings.txt 可以改 */
 #define SKILL_B_SECONDS         5.0f    /* B：畫面上的障礙變成金幣 */
 #define SKILL_C_SECONDS         3.0f    /* C：無敵衝刺 */
 #define DASH_SPEED_SCALE        2.0f    /* 衝刺時畫面捲動是平常的幾倍 */
