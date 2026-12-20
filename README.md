@@ -8,7 +8,10 @@
 
 ## 直接遊玩
 
-以下三樣放在同一個資料夾，雙擊 `game.exe` 就能玩，不需要安裝任何東西：
+下載 `Runner.zip`，解壓縮後雙擊 `Runner` 資料夾裡的 `game.exe` 就能玩，不需要安裝任何東西。
+zip 可以從 GitHub 的 Releases 下載，或自己用 `mingw32-make dist` 做出來（見「從原始碼編譯」）。
+
+遊戲需要以下三樣放在同一個資料夾：
 
 ```
 game.exe
@@ -96,7 +99,8 @@ assets/
 | `mingw32-make` | 編譯出 `game.exe`，並把 `glfw3.dll` 複製到旁邊 |
 | `mingw32-make run` | 編譯並開啟遊戲 |
 | `mingw32-make test` | 編譯並執行邏輯測試（約 5 分鐘） |
-| `mingw32-make clean` | 刪除編譯產物 |
+| `mingw32-make dist` | 打包成 `dist\Runner.zip`：裡面有 `game.exe`、`glfw3.dll`、音效、README 和素材授權 |
+| `mingw32-make clean` | 刪除編譯產物和打包的檔案 |
 
 - 重新編譯前要先關掉遊戲，否則 `game.exe` 無法覆蓋。
 - raylib 和 gcc 的函式庫是靜態連結的。MSYS2 的 raylib 只能搭配 DLL 版的 glfw，所以 `glfw3.dll` 要和 `game.exe` 一起附上。
