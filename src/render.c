@@ -1806,7 +1806,7 @@ static const char *character_status(const GameState *g, int id)
     if (id == (int)g->progress.character_selected) return "In use";
     if (g->progress.characters_unlocked & (1u << id)) return "Owned";
     if (shop_can_unlock(g, (CharacterId)id)) return "Ready!";
-    return TextFormat("Reach %d m", shop_unlock_meters((CharacterId)id));
+    return TextFormat("Reach %d m", shop_unlock_meters(g, (CharacterId)id));
 }
 
 /* 解鎖動畫的進度：0 剛按下，1 播完。沒有在播回傳 1 */
@@ -1943,7 +1943,7 @@ static void draw_characters(const GameState *g)
     DrawText(c->skill, info_x, 318, 26, ACCENT);
     for (int n = 0; n < 3; n++) DrawText(c->lines[n], info_x, 356 + n * 26, 20, INK);
     if (cursor != CHARACTER_A) {
-        DrawText(TextFormat("Charges as you run: fires by itself every %d m.", SKILL_ENERGY_METERS),
+        DrawText(TextFormat("Charges as you run: fires by itself every %d m.", g->settings.skill_energy_meters),
                  info_x, 440, 18, MUTED);
     }
 
@@ -1952,7 +1952,7 @@ static void draw_characters(const GameState *g)
     else if (g->progress.characters_unlocked & (1u << cursor)) action = "ENTER: use";
     else if (shop_can_unlock(g, (CharacterId)cursor)) action = "ENTER: unlock";
     else action = TextFormat("Run %d m in one go to unlock (best %d m)",
-                             shop_unlock_meters((CharacterId)cursor), g->progress.high_score);
+                             shop_unlock_meters(g, (CharacterId)cursor), g->progress.high_score);
     draw_footer(TextFormat("UP / DOWN: browse     %s     ESC: back", action));
 }
 

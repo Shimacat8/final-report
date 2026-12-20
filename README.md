@@ -21,6 +21,8 @@ assets/
 **存檔**：最高分、金幣、解鎖的角色、買的頭帶，以及選用的角色和頭帶，會自動存在 `%APPDATA%\Runner\save.txt`，下次開啟遊戲還在。
 想從頭開始，在主畫面的「HOW TO PLAY」按 R，再按一次 R 確認，就會清除所有進度。
 
+**設定**：角色解鎖距離、技能發動距離、岩壁的出現距離與機率，可以用記事本改 `settings.txt`，見下方「調整數值」。
+
 ## 操作方式
 
 | 按鍵 | 遊戲中 | 選單 |
@@ -115,6 +117,7 @@ assets/
 | `src/game.c`、`game.h` | 遊戲邏輯：物理、碰撞、障礙與金幣生成、計分、道具與技能 |
 | `src/shop.c`、`shop.h` | 角色畫面與商店：解鎖、選用、購買 |
 | `src/save.c`、`save.h` | 存檔：讀取、寫入，修正壞掉或不合理的值 |
+| `src/settings.c`、`settings.h` | 設定檔 `settings.txt`：讀取、建立預設的、修正超出範圍的值 |
 | `src/render.c`、`render.h` | 畫面：背景、障礙、角色、特效、選單。所有圖都是程式畫的，沒有圖片檔 |
 | `src/audio.c`、`audio.h` | 依遊戲事件播放音效與背景音樂 |
 | `src/config.h` | 所有可調整的數值：重力、速度、間距、解鎖距離、價格… |
@@ -124,7 +127,7 @@ assets/
 
 設計上的三條規則：
 
-1. **`game.c`、`shop.c`、`save.c` 不引用 raylib**，所以邏輯和存檔可以脫離視窗單獨測試。
+1. **`game.c`、`shop.c`、`save.c`、`settings.c` 不引用 raylib**，所以邏輯和存檔可以脫離視窗單獨測試。
 2. **邏輯不直接播音效**，只記錄發生了哪些事件（跳躍、撿金幣、碰撞…），由 `main.c` 轉交給 `audio.c`。
 3. **畫面只讀不改**：`render.c` 只拿到 `const GameState*`，不會改到遊戲狀態。
 
@@ -138,18 +141,28 @@ assets/
 
 ## 調整數值
 
-所有數值都在 `src/config.h`，改完存檔後執行 `mingw32-make run` 就能試玩。
+**不用編譯**：第一次開啟遊戲時，`game.exe` 旁邊會自動建立 `settings.txt`。用記事本打開、改數字、存檔，重開遊戲就生效。刪掉這個檔案就會回到預設值。
+
+| 項目 | 預設值 | 意思 |
+|---|---|---|
+| `unlock_meters_b` | 800 | 單局跑多遠（公尺）可以解鎖角色 B |
+| `unlock_meters_c` | 1500 | 單局跑多遠（公尺）可以解鎖角色 C |
+| `skill_energy_meters` | 600 | B、C 跑多遠（公尺）發動一次技能，最少 50 |
+| `wall_min_meters` | 250 | 跑多遠（公尺）之後才出現岩壁 |
+| `wall_chance` | 0.1 | 岩壁出現的機率，0 是不出現，1 是盡量出現 |
+
+超出範圍的值會改成最接近的合理值。這些數值不管怎麼改，障礙都躲得過。
+
+**其他數值**都在 `src/config.h`，要重新編譯才會生效：改完存檔後執行 `mingw32-make run`。
 
 | 想調整的內容 | 修改的項目 |
 |---|---|
 | 整體快慢 | `SPEED_START`、`SPEED_GAIN`、`SPEED_MAX` |
 | 跳躍高度與滯空時間 | `JUMP_SPEED`、`GRAVITY` |
-| 角色解鎖距離 | `UNLOCK_METERS_B`、`UNLOCK_METERS_C` |
 | 頭帶價格 | `PRICE_BAND_RED` 等四個 |
-| 技能多久發動一次 | `SKILL_ENERGY_METERS` |
 | 道具多久出現一次 | `ITEM_INTERVAL_METERS` |
 
-要正式採用新的數值前，先執行 `mingw32-make test`，確認障礙仍然都躲得過。
+`config.h` 裡的 `UNLOCK_METERS_B`、`SKILL_ENERGY_METERS`、`WALL_CHANCE` 等是 `settings.txt` 的預設值。要正式採用新的數值前，先執行 `mingw32-make test`，確認障礙仍然都躲得過。
 
 ## 素材
 

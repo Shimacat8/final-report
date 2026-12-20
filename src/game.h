@@ -75,6 +75,15 @@ typedef struct {
     int         accessory_selected;     /* 戴著的配件 AccessoryId，ACCESSORY_NONE 表示沒戴 */
 } Progress;
 
+/* 可以在 settings.txt 調整的數值，預設值是 config.h 的同名巨集。由 main.c 讀檔後放進 GameState。 */
+typedef struct {
+    int   unlock_meters_b;      /* UNLOCK_METERS_B */
+    int   unlock_meters_c;      /* UNLOCK_METERS_C */
+    int   skill_energy_meters;  /* SKILL_ENERGY_METERS */
+    int   wall_min_meters;      /* WALL_MIN_METERS */
+    float wall_chance;          /* WALL_CHANCE */
+} Settings;
+
 typedef struct {
     float y;            /* 腳底的 Y 座標 */
     float vy;           /* 向下為正 */
@@ -172,6 +181,7 @@ typedef struct {
     float     skill_time;       /* 技能剩餘秒數，0 表示沒有發動 */
 
     Progress  progress;
+    Settings  settings;
     int       menu_cursor;      /* MenuItem */
     int       character_cursor; /* 角色畫面目前預覽的角色，CharacterId */
     float     unlock_fade[CHARACTER_COUNT];  /* 剛解鎖的角色，遮罩和鎖還要多少秒淡出完 */
@@ -186,6 +196,9 @@ typedef struct {
 
 /* 程式啟動時呼叫一次，停在主畫面。seed 可為任意值。 */
 void game_init(GameState *g, uint32_t seed);
+
+/* config.h 的預設值。game_init 會先用這些，main.c 再換成 settings.txt 的值。 */
+Settings game_default_settings(void);
 
 /* 全新的進度：只有角色 A、沒有金幣與配件。重設進度和讀不到存檔時用。 */
 Progress game_new_progress(void);

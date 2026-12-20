@@ -29,17 +29,20 @@ mingw32-make run         # 編譯並開啟遊戲
 
 **想改手感**：修改 `src/config.h` 的數值，存檔後再執行 `mingw32-make run`。
 
+角色解鎖距離、技能距離、牆壁的出現距離與機率改用遊戲資料夾的 `settings.txt`（第一次執行時自動建立，見第 5 節「設定檔」），不用重新編譯。**`settings.txt` 存在時，`config.h` 裡這五個值不會生效**；要改回用 `config.h`，就刪掉 `settings.txt`。
+
 | 想測試的內容 | 修改的項目 |
 |---|---|
 | 一開局就可能出現上層道路 | `ROAD_MIN_METERS` 改成 0 |
 | 上層道路更常出現 | `ROAD_CHANCE` 調高，例如 0.5 |
 | 上層道路更常有洞 | `ROAD_HOLE_CHANCE` 調高，例如 0.9 |
 | 一開局就出現所有障礙 | `VARIETY_MIN_METERS` 改成 0 |
-| 一開局就可能出現牆壁 | `WALL_MIN_METERS` 改成 0 |
-| 牆壁更常出現 | `WALL_CHANCE` 調高，例如 0.5 |
+| 一開局就可能出現牆壁 | `settings.txt` 的 `wall_min_meters` 改成 0 |
+| 牆壁更常出現 | `settings.txt` 的 `wall_chance` 調高，例如 0.5 |
 | 道具更常出現 | `ITEM_INTERVAL_METERS` 改小，例如 50 |
 | 只出現護盾 | `ITEM_MAGNET_CHANCE` 改成 0 |
-| 很快就解鎖角色 | `UNLOCK_METERS_B`、`UNLOCK_METERS_C` 改小，例如 20、40 |
+| 很快就解鎖角色 | `settings.txt` 的 `unlock_meters_b`、`unlock_meters_c` 改小，例如 20、40 |
+| 技能很快就發動 | `settings.txt` 的 `skill_energy_meters` 改小，例如 50 |
 | 很快就買得起配件 | `PRICE_BAND_RED` 等四個價格改小，例如 1 |
 | 整體快慢 | `SPEED_START`、`SPEED_GAIN`、`SPEED_MAX` |
 | 跳躍高度與滯空時間 | `JUMP_SPEED`、`GRAVITY` |
@@ -123,6 +126,7 @@ final-report/
 │   ├── config.h         所有可調數值(重力、速度、間距…)
 │   ├── shop.h / shop.c  角色畫面：瀏覽、購買、選用
 │   ├── save.h / save.c  存檔：讀取、寫入、修正不合理的值
+│   ├── settings.h / settings.c  設定檔 settings.txt：讀取、建立預設的
 │   ├── audio.h / audio.c
 │   └── render.h / render.c
 ├── tests/
@@ -225,6 +229,11 @@ bool shop_can_unlock(const GameState *g, CharacterId id);  /* 達到門檻、還
 void shop_accessory_update(GameState *g, const GameInput *in);
 int  shop_accessory_price(AccessoryId id);
 bool shop_owns_accessory(const GameState *g, AccessoryId id);
+
+/* settings.h：不引用 raylib */
+bool settings_load(const char *path, Settings *s);        /* 沒有檔案時回傳 false，*s 為預設值 */
+bool settings_store(const char *path, const Settings *s); /* 建立附說明的設定檔 */
+void settings_fix(Settings *s);                           /* 超出範圍的改成最接近的合理值 */
 
 /* save.h：不引用 raylib */
 const char *save_path(void);                          /* %APPDATA%\Runner\save.txt */
@@ -491,6 +500,23 @@ while (!WindowShouldClose() && !game.quit_requested) {
 | 普通（σ 60 ms） | 1126 m | 2.5 分 | 3.1 分 | 4.4 分 |
 | 生手（σ 80 ms） | 102 m | 3.0 分 | 6.8 分 | 6.8 分 |
 
+### 設定檔
+
+不用編譯就能調整的數值，放在遊戲資料夾（`game.exe` 旁邊）的 `settings.txt`，用記事本修改，改完重開遊戲生效。
+
+| 名稱 | 預設值（`config.h`） | 範圍 |
+|---|---|---|
+| `unlock_meters_b`、`unlock_meters_c` | `UNLOCK_METERS_B` 800、`UNLOCK_METERS_C` 1500 | 0 到 100000 公尺 |
+| `skill_energy_meters` | `SKILL_ENERGY_METERS` 600 | 50 到 100000 公尺，太短的話技能一結束就又發動 |
+| `wall_min_meters` | `WALL_MIN_METERS` 250 | 0 到 100000 公尺 |
+| `wall_chance` | `WALL_CHANCE` 0.1 | 0 到 1 |
+
+- 格式：每行一個「名稱 數值」，`#` 開頭是說明。讀不懂的行略過，缺少的用預設值，超出範圍的改成最接近的合理值（`settings_fix`）。距離可以寫小數，會四捨五入。
+- 啟動時讀一次（`settings_load`），放進 `GameState` 的 `settings`。沒有這個檔案就建立一份預設的（`settings_store`），每一項附英文說明；已經有的不會被覆蓋。
+- `game_init` 先用 `config.h` 的預設值（`game_default_settings`），所以測試不受 `settings.txt` 影響。
+- 只開放不會讓遊戲無解的數值：牆壁一出現在畫面上就能打破，測試裡讓牆從 0 公尺起、機率 1，自動玩家照樣不會死。
+- `settings.txt` 由遊戲建立，列在 `.gitignore`，不進版本控制。
+
 ### 存檔（M7）
 
 - 存 `Progress`：最高分、金幣、已解鎖的角色、選用的角色、已買的配件、戴著的配件。遊戲進行到一半的狀態不存。
@@ -669,7 +695,7 @@ M0 環境 ─▶ M1 邏輯 ─▶ 定好介面 ─┬─▶ M2 道具與角色 �
                                └─▶ M4 渲染 ──────────────────────────────────────────┘
 ```
 
-目前進度：M0、M1、定好介面、M2、M2.5、M2.6、M3 都已完成。M4 定好森林主題，已做好 1920×1080 畫布、視窗縮放、F11 全螢幕、金幣、背景、地面、障礙、道具圖示、方塊角色的動畫、選單畫面、暫停與結束畫面、B 技能的光圈與障礙炸開、C 技能撞飛障礙與衝刺防護罩；護盾特效、磁鐵特效與能量條；角色暫定維持方塊；遊戲中的分數與金幣維持現在的樣子。M4 的特效與介面都已完成。M5 已依模擬調整解鎖里程、配件價格、技能能量與最高速，M7 存檔已完成。接下來找人試玩、做 M6。
+目前進度：M0、M1、定好介面、M2、M2.5、M2.6、M3 都已完成。M4 定好森林主題，已做好 1920×1080 畫布、視窗縮放、F11 全螢幕、金幣、背景、地面、障礙、道具圖示、方塊角色的動畫、選單畫面、暫停與結束畫面、B 技能的光圈與障礙炸開、C 技能撞飛障礙與衝刺防護罩；護盾特效、磁鐵特效與能量條；角色暫定維持方塊；遊戲中的分數與金幣維持現在的樣子。M4 的特效與介面都已完成。M5 已依模擬調整解鎖里程、配件價格、技能能量與最高速，M7 存檔已完成，並加上不用編譯就能調整的 `settings.txt`。接下來找人試玩、做 M6。
 
 **介面已經加進程式**，邏輯還沒寫，各模組可以先照這些名稱開發：
 
